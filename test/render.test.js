@@ -20,6 +20,14 @@ const items = [
   it({ id: 'H', lane: 'ready-to-start' }),
 ]
 
+test('a nested subtask item is left out of every lane and every hidden count', () => {
+  const nested = it({ id: 'N', lane: 'needs-you', nestedUnder: 'PY-1' })
+  const { lanes, hidden } = groupForDisplay([...items, nested], { showBacklog: true, showStale: true })
+  const shown = lanes.flatMap((l) => l.subgroups ? l.subgroups.flatMap((s) => s.items) : l.items).map((i) => i.id)
+  assert.ok(!shown.includes('N'))
+  assert.equal(hidden.total, 0)
+})
+
 test('default filter hides backlog and stale items, but SHOWS ready-to-start', () => {
   // Sprint-committed work the user has not started belongs in view by default —
   // only backlog stays behind its toggle.

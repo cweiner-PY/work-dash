@@ -129,12 +129,16 @@ export async function buildBoard(config, deps = {}) {
     ? await guarded(() => fetchSubtasks(config, parentKeys), { subtasks: [], orphans: [] })
     : { value: { subtasks: [], orphans: [] }, ok: false, error: jiraR.error }
 
-  const items = assignLanes(
+  const laned = assignLanes(
     joinItems({ jira, enrichment: enrichR.value, prs, slots, plans, subtasks: subtaskR.value.subtasks, config }),
     config
-  ).map((i) => ({
+  )
+  const subtaskParent = new Map(subtaskR.value.subtasks.map((subtask) => [subtask.key, subtask.parentKey]))
+  const keysOnBoard = new Set(laned.map((item) => item.key).filter(Boolean))
+  const items = laned.map((i) => ({
     ...i,
     branches: i.branches.map((b) => ({ ...b, skills: skillsForBranch(i, b, config) })),
+    nestedUnder: keysOnBoard.has(subtaskParent.get(i.key)) ? subtaskParent.get(i.key) : null,
   }))
 
   // Every checkout no item claimed: spare capacity, plus any detached one whose HEAD matched

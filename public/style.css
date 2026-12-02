@@ -745,18 +745,18 @@ button.slot-open[disabled] { cursor: progress; opacity: .6; }
 /* Nested under the card's own <details> — collapsed by default (no [open] attribute
    set). The native triangle is replaced by a mono caret that rotates on open. */
 .subtasks { margin-top: 11px; font-size: 11px; }
-.subtasks summary {
+.subtasks > summary {
   cursor: pointer; list-style: none;
   display: inline-flex; align-items: center; gap: 7px;
   font-size: 9.5px; text-transform: uppercase; letter-spacing: .13em;
   color: var(--ink-2); padding: 3px 0;
 }
-.subtasks summary::-webkit-details-marker { display: none; }
-.subtasks summary::before {
+.subtasks > summary::-webkit-details-marker { display: none; }
+.subtasks > summary::before {
   content: '\25B8'; color: var(--ink-3); transition: transform .14s;
 }
-.subtasks[open] summary::before { transform: rotate(90deg); }
-.subtasks summary:hover { color: var(--ink); }
+.subtasks[open] > summary::before { transform: rotate(90deg); }
+.subtasks > summary:hover { color: var(--ink); }
 
 .subtask {
   display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap;
@@ -764,6 +764,14 @@ button.slot-open[disabled] { cursor: progress; opacity: .6; }
   border-left: 1px solid var(--rule); color: var(--ink-2);
 }
 .subtask > * { min-width: 0; }
+.subtask-nest { padding: 2px 0 6px 14px; border-left: 1px solid var(--rule); }
+.subtask-fold > summary { cursor: pointer; list-style: none; }
+.subtask-fold > summary::-webkit-details-marker { display: none; }
+.subtask-fold > summary::before {
+  content: '\25B8'; color: var(--ink-3); transition: transform .14s;
+}
+.subtask-fold[open] > summary::before { transform: rotate(90deg); }
+.subtasks:has(> .subtask-fold) > .subtask::before { content: '\25B8'; visibility: hidden; }
 .subtask-key {
   flex: none; font-weight: 700; text-decoration: none; color: var(--ink);
 }
@@ -1038,7 +1046,7 @@ button.slot-open[disabled] { cursor: progress; opacity: .6; }
   margin-left: 12px; margin-right: 12px;
 }
 :root[data-palette='win95'] .card > header .title { flex-basis: 200px; }
-:root:is([data-palette='win95'], [data-palette='terminal']) :is(.chip, .status, .pr-review, .pr-checks, .actions button, #refresh, #controls, #meta, .repo-choice-label, .plans-fold summary, .subtasks summary, .branch-label, .fold-slot, .plan-folder-name, .lane h2, .lane h3.subgroup) {
+:root:is([data-palette='win95'], [data-palette='terminal']) :is(.chip, .status, .pr-review, .pr-checks, .actions button, #refresh, #controls, #meta, .repo-choice-label, .plans-fold summary, .subtasks > summary, .branch-label, .fold-slot, .plan-folder-name, .lane h2, .lane h3.subgroup) {
   text-transform: none; letter-spacing: 0;
 }
 :root[data-palette='arcade'] body {
@@ -1286,7 +1294,7 @@ button.slot-open[disabled] { cursor: progress; opacity: .6; }
   .boot::after,
   #refresh[disabled]::after,
   body:has(#refresh[disabled]) .rule-ticks::after { animation: none; }
-  .subtasks summary::before { transition: none; }
+  .subtasks > summary::before, .subtask-fold > summary::before { transition: none; }
 }
 
 @media (max-width: 620px) {

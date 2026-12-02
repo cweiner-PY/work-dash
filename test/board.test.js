@@ -121,6 +121,21 @@ test('subtasks are fetched for every item that has a key, and attach to the righ
   assert.equal(item.subtasks.length, 3)
 })
 
+test('a subtask with its own branch is nested under its parent instead of standing alone', async () => {
+  const deps = {
+    ...okDeps(),
+    fetchSubtasks: async () => ({
+      subtasks: [{ key: 'PY-13888', parentKey: 'PY-12746', summary: 'child', status: 'In Progress', statusCategory: 'In Progress' }],
+      orphans: [],
+    }),
+  }
+  const b = await buildBoard(config, deps)
+  const child = b.items.find((i) => i.id === 'PY-13888')
+  assert.equal(child.nestedUnder, 'PY-12746')
+  assert.ok(child.branches.length > 0)
+  assert.equal(b.items.find((i) => i.id === 'PY-12746').nestedUnder, null)
+})
+
 test('an orphan subtask parent is never pulled onto the board as an item', async () => {
   const orphan = {
     key: 'PY-99999-1', summary: 'x', status: 'In Progress', statusCategory: 'In Progress',

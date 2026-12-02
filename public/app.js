@@ -9,7 +9,7 @@ const LANES = [
 
 export function groupForDisplay(items, { showBacklog, showStale }) {
   const hidden = { backlog: 0, stale: 0, total: 0 }
-  const visible = items.filter((i) => {
+  const visible = items.filter((i) => !i.nestedUnder).filter((i) => {
     // ready-to-start is sprint-committed work the user has not started — that belongs
     // in view by default. Only backlog stays behind the toggle.
     const isBacklogish = i.lane === 'backlog'
@@ -526,11 +526,12 @@ if (typeof document !== 'undefined') {
 
   function selectedPlans(card) {
     return [...card.querySelectorAll('.plan-file input:checked')]
+      .filter((cb) => cb.closest('.subtask-nest, .card') === card)
       .map((cb) => ({ dir: cb.dataset.dir, file: cb.dataset.file }))
   }
 
-  function subtaskRow(s, { done = false } = {}) {
-    const row = el('div', `subtask${done ? ' subtask-done' : ''}`)
+  function subtaskRow(s, { done = false, tag = 'div' } = {}) {
+    const row = el(tag, `subtask${done ? ' subtask-done' : ''}`)
     const a = el('a', 'subtask-key', s.key)
     a.href = s.url ?? '#'; a.target = '_blank'
     row.append(a)
@@ -543,15 +544,36 @@ if (typeof document !== 'undefined') {
 
   // Native <details>/<summary> rather than a JS toggle: no state to manage, and
   // keyboard accessibility comes for free.
-  function subtasksDetails(item) {
+  function subtaskNest(child) {
+    const nest = el('div', 'subtask-nest')
+    const branches = child.branches ?? []
+    branches.forEach((branch, index) => nest.append(branchBlock(child, branch, nest, branches.length, index)))
+    if (child.plans.length) nest.append(planPicker(child))
+    return nest
+  }
+
+  function subtasksDetails(item, allItems) {
     const { open, done, openList, doneList } = summarizeSubtasks(item.subtasks)
+    const nested = new Map(allItems
+      .filter((other) => other.nestedUnder === item.key)
+      .map((other) => [other.key, other]))
     const details = el('details', 'subtasks')
     details.dataset.fold = `${item.id}::subtasks`
+    details.open = [...nested.values()].some((child) => child.branches.some((branch) => branch.lane))
     details.append(el('summary', null, `subtasks — ${open} open · ${done} done`))
-    for (const s of openList) details.append(subtaskRow(s))
+    const appendRow = (subtask, opts) => {
+      const child = nested.get(subtask.key)
+      if (!child) { details.append(subtaskRow(subtask, opts)); return }
+      const fold = el('details', 'subtask-fold')
+      fold.dataset.fold = `${child.id}::nest`
+      fold.open = child.branches.some((branch) => branch.lane)
+      fold.append(subtaskRow(subtask, { ...opts, tag: 'summary' }), subtaskNest(child))
+      details.append(fold)
+    }
+    for (const s of openList) appendRow(s)
     if (doneList.length) {
       details.append(el('div', 'subtask-divider', '── done ──'))
-      for (const s of doneList) details.append(subtaskRow(s, { done: true }))
+      for (const s of doneList) appendRow(s, { done: true })
     }
     return details
   }
@@ -820,7 +842,7 @@ if (typeof document !== 'undefined') {
     if (item.plans.length) c.append(planPicker(item))
 
     // Empty is rendered as nothing at all — no empty <details>, no zero-count line.
-    if (item.subtasks.length > 0) c.append(subtasksDetails(item))
+    if (item.subtasks.length > 0) c.append(subtasksDetails(item, state.board.items))
 
     c.dataset.id = item.id
     return c
