@@ -56,11 +56,11 @@ test('cloudId, which nothing ever read, is gone', () => {
 
 // --- doctor -----------------------------------------------------------------------------
 
-test('nodeVersionOk enforces the 20.11 floor that import.meta.dirname needs', () => {
-  for (const v of ['v20.11.0', 'v20.19.4', 'v21.0.0', 'v22.3.1', '20.11.0']) {
+test('nodeVersionOk enforces the ^20.19 || >=22.12 floor that Vite needs', () => {
+  for (const v of ['v20.19.0', 'v20.19.4', 'v22.12.0', 'v24.1.0', 'v26.14.0', '20.19.0']) {
     assert.equal(nodeVersionOk(v), true, v)
   }
-  for (const v of ['v20.10.0', 'v18.19.0', 'v20.0.0', 'v19.9.9']) {
+  for (const v of ['v20.11.0', 'v20.18.9', 'v21.7.0', 'v22.3.1', 'v18.19.0', 'v20.0.0', 'v19.9.9']) {
     assert.equal(nodeVersionOk(v), false, v)
   }
   for (const v of ['', 'banana', undefined, null]) {

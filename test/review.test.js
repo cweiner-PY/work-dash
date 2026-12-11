@@ -11,7 +11,7 @@ const withBranch = (o) => ('branch' in o ? o : { ...o, branch: theBranch(o.item)
 const buildLauncher = (o) => rawBuildLauncher(withBranch(o))
 const openItem = (o, deps) => rawOpenItem(withBranch(o), deps)
 import { registerRoutes } from '../routes.js'
-import { reviewSpecOf } from '../public/app.js'
+import { reviewSpecOf } from '../shared/board-display.js'
 
 const theirs = (o = {}) => ({
   number: 7353, repo: 'PerformYard/PerformYard', isMine: false,

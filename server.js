@@ -11,8 +11,9 @@ import { describePortError } from './util/port-error.js'
 import { buildTeam } from './team/build.js'
 import { appendSnapshotIfNew, snapshotRecord, hasSnapshotFor, localDate } from './team/snapshot.js'
 
-const PUBLIC = join(import.meta.dirname, 'public')
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' }
+const DIST = join(import.meta.dirname, 'dist')
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
+  '.svg': 'image/svg+xml', '.woff': 'font/woff', '.woff2': 'font/woff2' }
 const CACHE_MS = 60_000
 const TEAM_CACHE_MS = 10 * 60_000
 const SNAPSHOT_CHECK_MS = 60 * 60_000
@@ -127,14 +128,18 @@ const server = createServer(async (req, res) => {
 
     if (req.method === 'GET') {
       const rel = url.pathname === '/' ? 'index.html' : normalize(url.pathname).replace(/^(\.\.[/\\])+/, '').slice(1)
-      const file = join(PUBLIC, rel)
-      if (!file.startsWith(PUBLIC)) return json(res, 403, { ok: false, message: 'forbidden' })
-      const body = await readFile(file)
+      const file = join(DIST, rel)
+      if (!file.startsWith(DIST)) return json(res, 403, { ok: false, message: 'forbidden' })
+      const body = await readFile(file).catch((error) => {
+        if (error.code === 'ENOENT' && rel === 'index.html') error.uiNotBuilt = true
+        throw error
+      })
       res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' })
       return res.end(body)
     }
     json(res, 404, { ok: false, message: 'not found' })
   } catch (e) {
+    if (e.uiNotBuilt) return json(res, 503, { ok: false, message: 'The UI is not built yet. Run `npm run build`, or start with ./bin/work-dash, which builds it.' })
     if (e.code === 'ENOENT') return json(res, 404, { ok: false, message: 'not found' })
     json(res, 500, { ok: false, message: e.message })
   }

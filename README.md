@@ -4,18 +4,19 @@ One local board for your Jira tickets, open PRs, PRs awaiting your review, and
 your git checkouts — grouped by what needs action, with a button on every item
 that does the next thing.
 
-A single Node process: no build step, **no runtime dependencies**, nothing
-beyond Jira's REST API and the `gh` CLI. Binds `127.0.0.1` only. The actions
+A single Node process serving a React app (Vite, Tailwind and shadcn/ui), talking
+to nothing beyond Jira's REST API and the `gh` CLI. Binds `127.0.0.1` only. The actions
 that launch things (**open**, **run a skill**, **resolve conflicts**, the editor
 link) are macOS-only; collecting the board and the git/GitHub actions aren't.
 
 ## Quick start
 
 ```bash
+npm install                          # the UI's packages; the server itself needs none
 cp config.example.json config.json   # gitignored: it holds your Jira API token
 ./bin/work-dash whoami               # prints your Jira accountId + GitHub login
 ./bin/work-dash doctor               # checks every precondition, says how to fix each failure
-./bin/work-dash                      # start it, then open the URL it prints
+./bin/work-dash                      # builds the UI if needed, starts it, prints the URL
 ```
 
 **First time? Follow [SETUP.md](SETUP.md)** — a runbook with a verification after
@@ -255,10 +256,10 @@ without hiding checkouts you already have.
 
 ### Appearance and polling
 
-Six palettes via the swatches in the controls row — four light grounds
-(`ledger` tan, `clay`, `linen`, `sage`) and two dark (`manifest`, `phosphor`) —
-stored per browser, defaulting to `ledger`. Deliberately not tied to
-`prefers-color-scheme`. Each is one token block in `public/style.css`.
+Light, dark or system theme from the toggle in the top bar, stored per browser and
+defaulting to light. The colours are CSS variables at the top of
+`web/src/index.css`. Press ⌘K (Ctrl+K) to jump to any ticket or lane, or to run an
+action or skill without opening its row.
 
 The page polls every 60s, skips it entirely while the tab is hidden, and catches
 up when you return if the board is stale. A collection takes ~3.5s: one GraphQL
@@ -295,14 +296,25 @@ cause, rather than showing a blank board.
 first. "Check status unknown" usually means `gh` auth expired — an unreadable
 check list blocks the gate rather than being assumed clean.
 
+**Page says the UI is not built.** `node server.js` serves `dist/` but never builds
+it. Run `npm run build`, or start with `./bin/work-dash`, which rebuilds whenever
+`web/` or `shared/` is newer than the build.
+
 
 ## Development
 
 ```bash
-node --test                        # full suite, no network
-WORK_DASH_DRY=1 node server.js     # actions print what they would run
+npm test                           # full suite, no network
+npm run dev                        # Vite on :5173 with hot reload, proxying /api to the server
+npm run build                      # build the UI into dist/
+npm run typecheck                  # tsc over web/ and shared/
+WORK_DASH_DRY=1 ./bin/work-dash    # actions print what they would run
 work-dash doctor                   # verifies the live environment (this one does hit the network)
 ```
+
+The UI lives in `web/src`: `board/` for the board, `team/` for the Team tab,
+`components/ui/` for the shadcn components. Pure display helpers shared with the
+tests are plain JS in `shared/`.
 
 `join.js` and `lanes.js` are pure — no fs, no child_process, no clock — and are
 tested against recorded fixtures. Collectors and actions take their `run`/`fetch`

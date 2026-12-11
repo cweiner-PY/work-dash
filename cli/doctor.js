@@ -12,6 +12,7 @@ import { REQUIRED_LOCAL, SHARED_PATH, resolveDocsDir, ConfigError, loadConfig, v
 import { evalPredicate } from '../util/predicate.js'
 import { checkoutMode, repoRootFor, worktreeRoot } from '../actions/worktree.js'
 import { jiraIdentity, githubIdentity } from './whoami.js'
+import { uiBuildStatus, buildUi } from './build-ui.js'
 
 const ROOT = join(import.meta.dirname, '..')
 
@@ -34,7 +35,7 @@ export function report(checks) {
 export function nodeVersionOk(version) {
   const [maj, min] = String(version).replace(/^v/, '').split('.').map(Number)
   if (!Number.isFinite(maj) || !Number.isFinite(min)) return false
-  return maj > 20 || (maj === 20 && min >= 11)
+  return (maj === 20 && min >= 19) || (maj === 22 && min >= 12) || maj > 22
 }
 
 // config.example.json ships placeholders rather than blanks, so a key can be present and
@@ -88,7 +89,15 @@ export async function teamChecks(team, { isDirFn = isDir } = {}) {
 export async function checks({ runFn = run } = {}) {
   const out = []
 
-  out.push(check('node >= 20.11', nodeVersionOk(process.version), `found ${process.version}`))
+  out.push(check('node ^20.19 or >= 22.12', nodeVersionOk(process.version), `found ${process.version}`))
+
+  try {
+    const { stale } = await uiBuildStatus()
+    if (stale) await buildUi()
+    out.push(check('UI builds', true, stale ? 'rebuilt dist/ just now' : null))
+  } catch (e) {
+    out.push(check('UI builds', false, `${e.message}\nRun: npm install, then npm run build to see the full error`))
+  }
 
   // --- config.json --------------------------------------------------------------------
   let raw = null

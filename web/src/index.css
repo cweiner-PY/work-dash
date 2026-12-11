@@ -1,0 +1,144 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --radius: 0.5rem;
+  --background: #f6f7f9;
+  --foreground: #16181d;
+  --card: #ffffff;
+  --card-foreground: #16181d;
+  --popover: #ffffff;
+  --popover-foreground: #16181d;
+  --primary: #2f5bea;
+  --primary-foreground: #ffffff;
+  --secondary: #eef0f3;
+  --secondary-foreground: #16181d;
+  --muted: #eef0f3;
+  --muted-foreground: #667085;
+  --accent: #eef0f3;
+  --accent-foreground: #16181d;
+  --destructive: #d93d42;
+  --border: #e3e6eb;
+  --input: #d5d9e0;
+  --ring: #2f5bea;
+  --success: #1f9d55;
+  --warning: #c98a04;
+  --danger: #d93d42;
+  --success-ink: #147040;
+  --warning-ink: #875c00;
+  --danger-ink: #b42a30;
+  --chart-1: #2f5bea;
+  --chart-2: #d4691c;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #16181d;
+  --sidebar-primary: #2f5bea;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #eef0f3;
+  --sidebar-accent-foreground: #16181d;
+  --sidebar-border: #e3e6eb;
+  --sidebar-ring: #2f5bea;
+}
+
+.dark {
+  --background: #0e1116;
+  --foreground: #e6e8ec;
+  --card: #151a21;
+  --card-foreground: #e6e8ec;
+  --popover: #151a21;
+  --popover-foreground: #e6e8ec;
+  --primary: #7c9aff;
+  --primary-foreground: #0e1116;
+  --secondary: #1d232c;
+  --secondary-foreground: #e6e8ec;
+  --muted: #1d232c;
+  --muted-foreground: #8b94a3;
+  --accent: #1d232c;
+  --accent-foreground: #e6e8ec;
+  --destructive: #f0686c;
+  --border: #262c36;
+  --input: #2e3540;
+  --ring: #7c9aff;
+  --success: #3fb97a;
+  --warning: #e3b341;
+  --danger: #f0686c;
+  --success-ink: #3fb97a;
+  --warning-ink: #e3b341;
+  --danger-ink: #f0686c;
+  --chart-1: #4d74f0;
+  --chart-2: #e07a2c;
+  --sidebar: #12161c;
+  --sidebar-foreground: #e6e8ec;
+  --sidebar-primary: #7c9aff;
+  --sidebar-primary-foreground: #0e1116;
+  --sidebar-accent: #1d232c;
+  --sidebar-accent-foreground: #e6e8ec;
+  --sidebar-border: #262c36;
+  --sidebar-ring: #7c9aff;
+}
+
+@theme inline {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-success-ink: var(--success-ink);
+  --color-warning-ink: var(--warning-ink);
+  --color-danger-ink: var(--danger-ink);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

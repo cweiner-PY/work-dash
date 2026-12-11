@@ -24,5 +24,10 @@ if (cmd === 'doctor') {
   process.stderr.write(`Unknown command: ${cmd}\n\n${USAGE}`)
   process.exitCode = 1
 } else {
+  try {
+    await (await import('../cli/build-ui.js')).ensureUiBuilt()
+  } catch (error) {
+    process.stderr.write(`UI build failed, so the page may be out of date: ${error.message}\nRun \`npm run build\` to see the full error.\n`)
+  }
   await import('../server.js')
 }

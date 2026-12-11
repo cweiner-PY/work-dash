@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { groupForDisplay, sourceChip, prChecksChip, prBehindChip, summarizeSubtasks, updateBranchSpec, hasBranch, needsRepoChoice, repoLabel, refreshLabel, editorSpec, idleChip, shouldCollect,
          slotHolding, idleSlotsLine, branchLabel, shortBranchName, checkoutNameOf, ownPrOf, reviewSpecOf,
-         branchExpanded, branchSummary, plansSummary, boardFingerprint } from '../public/app.js'
+         branchExpanded, branchSummary, plansSummary, boardFingerprint } from '../shared/board-display.js'
 
 const it = (o) => ({ id: o.id, lane: o.lane, statusGroup: o.statusGroup ?? 'no ticket',
   sortIndex: o.sortIndex ?? Infinity, signals: { foreign: false, stale: false, reclaimable: false, ...o.signals },
@@ -145,6 +145,18 @@ test('prChecksChip: known:true with no checks configured is the real "no require
 
 test('prChecksChip: a failing check wins over a pending one', () => {
   const { cls, text } = prChecksChip({ total: 2, failing: ['Linting'], pending: ['Unit Tests'], known: true })
+  assert.equal(cls, 'bad')
+  assert.equal(text, 'required failing: Linting')
+})
+
+test('prChecksChip: a failing human gate alone is amber "awaiting", not a failure', () => {
+  const { cls, text } = prChecksChip({ total: 7, failing: ['QA Code Review'], pending: [], known: true }, ['QA Code Review'])
+  assert.equal(cls, 'warn')
+  assert.equal(text, 'awaiting QA Code Review')
+})
+
+test('prChecksChip: real CI failures stay red and leave the human gate out of the list', () => {
+  const { cls, text } = prChecksChip({ total: 7, failing: ['Linting', 'QA Code Review'], pending: [], known: true }, ['QA Code Review'])
   assert.equal(cls, 'bad')
   assert.equal(text, 'required failing: Linting')
 })

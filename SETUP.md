@@ -36,7 +36,7 @@ to be guessed at.
 ## 1. Prerequisites
 
 ```bash
-node --version          # must be >= 20.11 (the code uses import.meta.dirname)
+node --version          # must be ^20.19 or >= 22.12 (Vite builds the UI)
 gh auth status          # must report you as logged in
 ```
 
@@ -52,8 +52,13 @@ they go through `osascript` and `open`. The board itself works anywhere.
 git clone <REPO_URL> work-dash && cd work-dash
 ```
 
-No `npm install`. There are **zero runtime dependencies** — the whole thing runs
-on `node:http`, global `fetch` and `node:child_process`.
+```bash
+npm install
+```
+
+This installs the UI's packages (React, Vite, Tailwind, shadcn/ui). The server
+itself still runs on `node:http`, global `fetch` and `node:child_process`; the
+packages are only used to build the page it serves.
 
 ## 3. Create your config
 
@@ -173,12 +178,13 @@ condition.
 
 ```bash
 ./bin/work-dash
-# or: node server.js
 # or: npm start
 ```
 
-Open the URL it prints (`http://127.0.0.1:<port>`). The first collection takes a
-few seconds against live Jira and GitHub.
+The first start builds the UI into `dist/`, which takes a few seconds. Later
+starts rebuild only when `web/` or `shared/` changed. Open the URL it prints
+(`http://127.0.0.1:<port>`). The first collection takes a few seconds against
+live Jira and GitHub.
 
 Optional, to run it from anywhere:
 
