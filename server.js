@@ -8,10 +8,15 @@ import { buildBoard } from './board.js'
 import { registerRoutes } from './routes.js'
 import { isTrustedRequest } from './util/trusted-request.js'
 import { describePortError } from './util/port-error.js'
+import { buildTeam } from './team/build.js'
+import { appendSnapshotIfNew, snapshotRecord, hasSnapshotFor, localDate } from './team/snapshot.js'
 
 const PUBLIC = join(import.meta.dirname, 'public')
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' }
 const CACHE_MS = 60_000
+const TEAM_CACHE_MS = 10 * 60_000
+const SNAPSHOT_CHECK_MS = 60 * 60_000
+const SNAPSHOT_FIRST_CHECK_MS = 2 * 60_000
 
 let config
 try {
@@ -40,6 +45,38 @@ async function board({ force = false } = {}) {
   notifyLaneChanges(prev, next.items, { enabled: config.notifications !== false })
     .catch((e) => console.warn(`notification failed: ${e.message}`))
   return cache.board
+}
+
+let teamCache = { at: 0, data: null, pending: null }
+
+async function teamData({ force = false } = {}) {
+  if (!force && teamCache.data && Date.now() - teamCache.at < TEAM_CACHE_MS) return teamCache.data
+  if (teamCache.pending) return teamCache.pending
+  teamCache.pending = (async () => {
+    try {
+      const data = await buildTeam(config)
+      teamCache = { at: Date.now(), data, pending: null }
+      if (data.complete) {
+        appendSnapshotIfNew(config.team.snapshotFile, snapshotRecord(data))
+          .catch((error) => console.warn(`team snapshot failed: ${error.message}`))
+      }
+      return data
+    } finally {
+      teamCache.pending = null
+    }
+  })()
+  return teamCache.pending
+}
+
+async function ensureTodaySnapshot() {
+  if (!config.team) return
+  try {
+    if (await hasSnapshotFor(config.team.snapshotFile, localDate(new Date()))) return
+    await teamData({ force: true })
+  } catch (error) {
+    const cause = error.cause?.code ?? error.cause?.message
+    console.warn(`team snapshot check failed: ${error.message}${cause ? ` (${cause})` : ''}`)
+  }
 }
 
 const json = (res, code, body) => {
@@ -75,6 +112,12 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/items') return json(res, 200, await board())
     if (req.method === 'POST' && url.pathname === '/api/refresh') return json(res, 200, await board({ force: true }))
     if (req.method === 'GET' && url.pathname === '/api/config') return json(res, 200, config.toSafeJSON())
+    if (url.pathname === '/api/team' || url.pathname === '/api/team/refresh') {
+      const force = req.method === 'POST' && url.pathname === '/api/team/refresh'
+      if (!force && req.method !== 'GET') return json(res, 404, { ok: false, message: 'not found' })
+      if (!config.team) return json(res, 400, { ok: false, message: 'No team configured in config.json' })
+      return json(res, 200, await teamData({ force }))
+    }
 
     const route = routes.get(`${req.method} ${url.pathname}`)
     if (route) {
@@ -112,4 +155,6 @@ server.on('error', (e) => {
 server.listen(config.port, '127.0.0.1', () => {
   const url = `http://127.0.0.1:${config.port}`
   console.log(`work-dash serving on ${url}`)
+  setTimeout(ensureTodaySnapshot, SNAPSHOT_FIRST_CHECK_MS).unref()
+  setInterval(ensureTodaySnapshot, SNAPSHOT_CHECK_MS).unref()
 })

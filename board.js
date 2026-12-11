@@ -27,10 +27,12 @@ export function skillsForBranch(item, branch, config) {
   // review-requested branch too, so gating the pre-PR skills on it would have offered to write
   // a PR description for someone else's PR.
   const review = branch.pr && !isMinePr(branch.pr) ? branch.pr : null
+  const humanGates = new Set(config.humanGateChecks ?? [])
   const decorate = (p) => p && {
     ...p,
     changesRequested: p.reviewDecision === 'CHANGES_REQUESTED',
     hasReviewComments: Boolean(p.hasReviewComments),
+    failingCi: (p.requiredChecks?.failing ?? []).filter((name) => !humanGates.has(name)),
   }
   const ctx = {
     key: item.key,

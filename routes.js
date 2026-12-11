@@ -5,6 +5,7 @@ import { updateBranch } from './actions/update-branch.js'
 import { mergePr } from './actions/merge.js'
 import { openEditor } from './actions/editor.js'
 import { pickReviewPr, reviewTarget } from './actions/review.js'
+import { runTeamSkill } from './actions/team-skill.js'
 
 // Branches whose ticket is finished or reassigned — a slot holding one is fair game.
 function staleBranchesOf(board) {
@@ -128,6 +129,7 @@ export function registerRoutes(routes, { getBoard, config, deps = {} }) {
 
   routes.set('POST /api/open', launch(false))
   routes.set('POST /api/run', launch(true))
+  routes.set('POST /api/team/run', async (body) => runTeamSkill(body, { config, ...deps }))
 
   routes.set('POST /api/update-branch', async (body, ctx) => {
     if (!body || typeof body !== 'object') return { ok: false, message: 'Expected a JSON object body.' }

@@ -35,6 +35,7 @@ const DEFAULTS = {
     'In Progress', 'In Code Review', 'Ready To Test', 'In Testing', 'Ready To Merge',
   ],
   skills: [],
+  team: null,
 }
 
 // A generically-named optional file for anyone who keeps one cross-tool config. This used
@@ -71,6 +72,43 @@ export function resolveDocsDir(localCfg, sharedCfg) {
   return localCfg?.docsDir ?? sharedCfg?.docsDir ?? null
 }
 
+const isNonEmptyString = (value) => typeof value === 'string' && value.trim() !== ''
+const isStringArray = (value) => Array.isArray(value) && value.every(isNonEmptyString)
+
+export function validateTeam(team) {
+  if (team == null || typeof team !== 'object') return ['team must be an object']
+  const problems = []
+  if (!isNonEmptyString(team.name)) problems.push('team.name must be the Assigned Team value, e.g. "Street Sharks"')
+  if (!Number.isInteger(team.boardId)) problems.push('team.boardId must be the Jira board id (an integer)')
+  if (!Number.isInteger(team.sprintCount) || team.sprintCount < 1) problems.push('team.sprintCount must be a positive integer')
+  for (const key of ['assignedTeam', 'storyPoints', 'productArea', 'sprint']) {
+    if (!isNonEmptyString(team.fields?.[key])) problems.push(`team.fields.${key} must be a Jira field id, e.g. customfield_10055`)
+  }
+  for (const key of ['escapedTypes', 'caughtTypes', 'repos']) {
+    if (!isStringArray(team[key])) problems.push(`team.${key} must be a list of names`)
+  }
+  for (const key of ['csmType', 'notesDir', 'snapshotFile']) {
+    if (!isNonEmptyString(team[key])) problems.push(`team.${key} must be set`)
+  }
+  if (!Array.isArray(team.members) || team.members.length === 0) problems.push('team.members must list at least one person')
+  for (const member of team.members ?? []) {
+    if (!isNonEmptyString(member?.name) || !isNonEmptyString(member?.accountId)) {
+      problems.push(`team.members: every member needs a name and accountId (${member?.name ?? 'unnamed'})`)
+    }
+  }
+  if (team.partialExclude != null && !Array.isArray(team.partialExclude)) problems.push('team.partialExclude must be a list')
+  for (const entry of team.partialExclude ?? []) {
+    if (!isNonEmptyString(entry?.accountId) || !isStringArray(entry?.keepIssueTypes)) {
+      problems.push(`team.partialExclude: every entry needs an accountId and a keepIssueTypes list (${entry?.name ?? 'unnamed'})`)
+    }
+  }
+  if (!Array.isArray(team.skills)) problems.push('team.skills must be a list')
+  for (const skill of team.skills ?? []) {
+    if (!isNonEmptyString(skill?.name)) problems.push('team.skills: every skill needs a name')
+  }
+  return problems
+}
+
 export function loadConfig({ local, shared } = {}) {
   const localCfg = local ?? readJson(join(import.meta.dirname, 'config.json'), {
     hint: 'Run: cp config.example.json config.json   — then see SETUP.md',
@@ -95,6 +133,13 @@ export function loadConfig({ local, shared } = {}) {
       '  It should be the root of your plans/docs tree, e.g. /Users/you/Work/docs.\n' +
       `  Put it in config.json, or in ${SHARED_PATH}.`
     )
+  }
+
+  if (localCfg.team != null) {
+    const problems = validateTeam(localCfg.team)
+    if (problems.length) {
+      throw new ConfigError(`config.json "team" block has problems:\n  ${problems.join('\n  ')}`)
+    }
   }
 
   const cfg = { ...DEFAULTS, ...localCfg, docsDir }

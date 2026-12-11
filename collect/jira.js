@@ -50,6 +50,10 @@ function normalizeSubtask(raw, jiraSite) {
   }
 }
 
+export function authHeader(config) {
+  return 'Basic ' + Buffer.from(`${config.jiraEmail}:${config.jiraToken}`).toString('base64')
+}
+
 const FIELDS = ['summary', 'status', 'issuetype', 'priority', 'assignee']
 const SUBTASK_FIELDS = ['summary', 'status', 'issuetype', 'assignee', 'parent']
 const MAX_RESULTS = 100
@@ -67,7 +71,7 @@ async function search(config, jql, { fetchImpl = fetch, fields, normalize = norm
   const res = await fetchImpl(`${config.jiraSite}/rest/api/3/search/jql`, {
     method: 'POST',
     headers: {
-      Authorization: 'Basic ' + Buffer.from(`${config.jiraEmail}:${config.jiraToken}`).toString('base64'),
+      Authorization: authHeader(config),
       'Content-Type': 'application/json',
       Accept: 'application/json',
     },
@@ -103,7 +107,7 @@ async function search(config, jql, { fetchImpl = fetch, fields, normalize = norm
 async function assertAuthenticated(config, { fetchImpl = fetch } = {}) {
   const res = await fetchImpl(`${config.jiraSite}/rest/api/3/myself`, {
     headers: {
-      Authorization: 'Basic ' + Buffer.from(`${config.jiraEmail}:${config.jiraToken}`).toString('base64'),
+      Authorization: authHeader(config),
       Accept: 'application/json',
     },
   })

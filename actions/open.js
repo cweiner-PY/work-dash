@@ -8,7 +8,7 @@ import { resolveSlot, checkoutBranchOf, myPrOfBranch } from './slot.js'
 import { checkoutMode, pruneWorktrees } from './worktree.js'
 
 // Single-quote a value for bash: close, escape, reopen.
-const q = (s) => `'${String(s).replaceAll("'", "'\\''")}'`
+export const q = (s) => `'${String(s).replaceAll("'", "'\\''")}'`
 
 // mergeBase, when given, is the base branch to merge in before Claude starts — the
 // "resolve conflicts" action. The merge runs HERE, in the Terminal the user is watching,
@@ -411,9 +411,16 @@ export async function openItem(
   }
 
   const script = buildLauncher({ item, branch, slot, plans, skill, config, mergeBase, worktree, review, naming })
+  return launchScript({ script, name: item.key ?? item.id, naming, config, skill, slot }, { run, writeFile, dry, warpDir })
+}
+
+export async function launchScript(
+  { script, name, naming, config, skill, slot },
+  { run = defaultRun, writeFile = fsWriteFile, dry = false, warpDir = WARP_LAUNCH_DIR } = {}
+) {
   // A per-invocation suffix: the old deterministic path meant two opens of the SAME ticket
   // (e.g. a double-click, or /open then /run) raced on writing one file.
-  const path = join(tmpdir(), `work-dash-${(item.key ?? item.id).replaceAll(/[^\w.-]/g, '_')}-${randomUUID()}.sh`)
+  const path = join(tmpdir(), `work-dash-${name.replaceAll(/[^\w.-]/g, '_')}-${randomUUID()}.sh`)
 
   if (dry) return { ok: true, message: `dry run — would launch in ${slot.dir}`, detail: script, slot: slot.dir }
 

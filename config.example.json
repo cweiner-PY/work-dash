@@ -89,12 +89,41 @@
     },
     {
       "name": "ci-fix",
-      "when": "pr.requiredChecks.failing"
+      "when": "pr.failingCi"
     },
     {
       "name": "toggle-logan-env",
       "when": "repo == 'PerformYard/Logan'"
     }
   ],
-  "githubLogin": "RUN: work-dash whoami"
+  "githubLogin": "RUN: work-dash whoami",
+  "team": {
+    "name": "Street Sharks",
+    "boardId": 1,
+    "sprintCount": 6,
+    "fields": {
+      "assignedTeam": "customfield_10055",
+      "storyPoints": "customfield_10026",
+      "productArea": "customfield_10797",
+      "sprint": "customfield_10020"
+    },
+    "escapedTypes": ["Bug", "CSM Reported Bug"],
+    "caughtTypes": ["Bug Sub-task"],
+    "csmType": "CSM Reported Bug",
+    "repos": ["PerformYard/PerformYard", "PerformYard/Logan"],
+    "notesDir": "/Users/YOU/Work/street-sharks",
+    "snapshotFile": "/Users/YOU/Work/street-sharks/metrics/snapshots.jsonl",
+    "members": [
+      { "name": "Teammate Name", "accountId": "JIRA_ACCOUNT_ID", "github": "github-login" }
+    ],
+    "partialExclude": [
+      { "name": "Leaving Teammate", "accountId": "JIRA_ACCOUNT_ID", "keepIssueTypes": ["Bug", "CSM Reported Bug"] }
+    ],
+    "skills": [
+      { "name": "standup-prep", "args": "--pod \"Street Sharks\"" },
+      { "name": "sprint-retro-brainstorm", "args": "--pod \"Street Sharks\"" },
+      { "name": "ticket-lead-assigner", "args": "\"Street Sharks\"", "needsKeys": true },
+      { "name": "weekly-pod-update", "args": "Street Sharks" }
+    ]
+  }
 }

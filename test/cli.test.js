@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveDocsDir, loadConfig, ConfigError, SHARED_PATH } from '../config.js'
-import { nodeVersionOk, report, isPlaceholder } from '../cli/doctor.js'
+import { nodeVersionOk, report, isPlaceholder, teamChecks } from '../cli/doctor.js'
 import { missingForWhoami, jiraIdentity, githubIdentity } from '../cli/whoami.js'
 
 const base = {
@@ -185,4 +185,15 @@ test('isPlaceholder treats the example config\'s stand-ins as unset', () => {
   assert.equal(isPlaceholder('cweiner-PY'), false)
   assert.equal(isPlaceholder('you@performyard.com'), false, 'a real-looking email is not a placeholder')
   for (const v of [null, undefined, 42, {}, []]) assert.equal(isPlaceholder(v), false, String(v))
+})
+
+test('teamChecks reports an invalid team block with its problem', async () => {
+  const results = await teamChecks({ name: 'Street Sharks' }, { isDirFn: async () => true })
+  const failed = results.find((result) => !result.ok)
+  assert.ok(failed)
+  assert.match(failed.detail, /boardId/)
+})
+
+test('teamChecks is empty when no team is configured', async () => {
+  assert.deepEqual(await teamChecks(undefined, { isDirFn: async () => true }), [])
 })

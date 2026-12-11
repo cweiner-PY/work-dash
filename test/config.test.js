@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { loadConfig, ConfigError } from '../config.js'
+import { loadConfig, ConfigError, validateTeam } from '../config.js'
 
 const SENTINEL = 'SUPER_SECRET_TOKEN_VALUE_9f3a'
 const base = {
@@ -69,4 +69,43 @@ test('toJSON and toSafeJSON do not leak as keys in serialized output', () => {
   const serialized = JSON.stringify(c)
   assert.ok(!serialized.includes('toJSON'), 'toJSON must not appear as a key')
   assert.ok(!serialized.includes('toSafeJSON'), 'toSafeJSON must not appear as a key')
+})
+
+const team = {
+  name: 'Street Sharks',
+  boardId: 1,
+  sprintCount: 6,
+  fields: { assignedTeam: 'customfield_10055', storyPoints: 'customfield_10026', productArea: 'customfield_10797', sprint: 'customfield_10020' },
+  escapedTypes: ['Bug', 'CSM Reported Bug'],
+  caughtTypes: ['Bug Sub-task'],
+  csmType: 'CSM Reported Bug',
+  repos: ['PerformYard/PerformYard'],
+  notesDir: '/tmp/notes',
+  snapshotFile: '/tmp/notes/metrics/snapshots.jsonl',
+  members: [{ name: 'Ari Roffe', accountId: 'acct-ari', github: 'ari' }],
+  partialExclude: [{ name: 'Marcus Withers', accountId: 'acct-marcus', keepIssueTypes: ['Bug', 'CSM Reported Bug'] }],
+  skills: [{ name: 'standup-prep', args: '--pod "Street Sharks"' }],
+}
+
+test('validateTeam accepts a complete team block', () => {
+  assert.deepEqual(validateTeam(team), [])
+})
+
+test('validateTeam names each problem', () => {
+  const { name, ...noName } = team
+  assert.match(validateTeam(noName).join('\n'), /name/)
+  assert.match(validateTeam({ ...team, boardId: 'one' }).join('\n'), /boardId/)
+  assert.match(validateTeam({ ...team, members: [{ name: 'Ari Roffe' }] }).join('\n'), /accountId/)
+  assert.match(validateTeam({ ...team, skills: [{ args: 'x' }] }).join('\n'), /skills/)
+  assert.match(validateTeam({ ...team, partialExclude: [{ name: 'Marcus', accountId: 'acct' }] }).join('\n'), /keepIssueTypes/)
+})
+
+test('no team block yields team null', () => {
+  const loaded = loadConfig({ local: base, shared: { docsDir: '/d' } })
+  assert.equal(loaded.team, null)
+})
+
+test('an invalid team block throws a ConfigError naming the problem', () => {
+  assert.throws(() => loadConfig({ local: { ...base, team: { ...team, boardId: 'one' } }, shared: { docsDir: '/d' } }),
+    (error) => error instanceof ConfigError && /boardId/.test(error.message))
 })

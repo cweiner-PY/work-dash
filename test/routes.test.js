@@ -45,6 +45,17 @@ test('skillsForBranch picks the applicable skills', () => {
     ['resolve-code-review'])
 })
 
+test('ci-fix is offered for a failing CI check but not for a PR held only by QA Code Review', () => {
+  const cfg = { humanGateChecks: ['QA Code Review'], skills: [{ name: 'ci-fix', when: 'pr.failingCi' }] }
+  const item = { key: 'PY-1', repo: 'O/R', plans: [], jira: null }
+  const withChecks = (failing) => skillsForBranch(item, {
+    name: 'PY-1-x', repo: 'O/R', slot: null, detached: false,
+    pr: { isMine: true, requiredChecks: { total: 7, failing, pending: [], known: true } },
+  }, cfg)
+  assert.deepEqual(withChecks(['QA Code Review']), [])
+  assert.deepEqual(withChecks(['Linting', 'QA Code Review']), ['ci-fix'])
+})
+
 test('a Logan branch gets the logan-only skill', () => {
   const logan = { key: 'PY-1', repo: 'PerformYard/Logan', plans: [], jira: null }
   assert.ok(skillsFor(logan, { name: 'b', slot: { dir: '/w/L', branch: 'b' } }).includes('toggle-logan-env'))
@@ -529,4 +540,14 @@ test('a branch whose ticket has unworked UI/UX subtasks offers the design-qa ski
   assert.deepEqual(skillsForBranch(item([]), br(), cfg), [])
   assert.deepEqual(skillsForBranch({ key: 'PY-1', repo: 'O/R', plans: [], jira: null }, br(), cfg), [])
   assert.deepEqual(skillsForBranch(item([sub()]), br({ pr: { number: 2, isMine: false } }), cfg), [])
+})
+
+test('POST /api/team/run launches a configured team skill', async () => {
+  const routes = new Map()
+  const teamConfig = { ...config, team: { name: 'Street Sharks', notesDir: '/tmp/notes', skills: [{ name: 'standup-prep', args: '--pod "Street Sharks"' }] } }
+  rawRegisterRoutes(routes, { getBoard: async () => ({ items: [] }), config: teamConfig, deps: { dry: true } })
+  const ok = await routes.get('POST /api/team/run')({ skill: 'standup-prep' }, {})
+  assert.equal(ok.ok, true)
+  const refused = await routes.get('POST /api/team/run')({ skill: 'ticket-planner' }, {})
+  assert.equal(refused.ok, false)
 })

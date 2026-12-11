@@ -6,9 +6,9 @@
 import { createServer } from 'node:net'
 import { readFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
 import { run } from '../util/run.js'
-import { REQUIRED_LOCAL, SHARED_PATH, resolveDocsDir, ConfigError, loadConfig } from '../config.js'
+import { REQUIRED_LOCAL, SHARED_PATH, resolveDocsDir, ConfigError, loadConfig, validateTeam } from '../config.js'
 import { evalPredicate } from '../util/predicate.js'
 import { checkoutMode, repoRootFor, worktreeRoot } from '../actions/worktree.js'
 import { jiraIdentity, githubIdentity } from './whoami.js'
@@ -68,6 +68,21 @@ function portFree(port) {
     s.once('listening', () => s.close(() => resolve(true)))
     s.listen(port, '127.0.0.1')
   })
+}
+
+export async function teamChecks(team, { isDirFn = isDir } = {}) {
+  if (team == null) return []
+  const problems = validateTeam(team)
+  if (problems.length) return [check('team block is valid', false, problems.join('\n'))]
+  const notes = await isDirFn(team.notesDir)
+  const snapshotDir = dirname(team.snapshotFile)
+  const snapshotReady = await isDirFn(snapshotDir) || await isDirFn(dirname(snapshotDir))
+  return [
+    check('team block is valid', true),
+    check(`team notesDir ${team.notesDir}`, notes, notes ? null : 'not a directory — create it or fix team.notesDir'),
+    check(`team snapshot folder ${snapshotDir}`, snapshotReady,
+      snapshotReady ? null : 'neither the folder nor its parent exists — create it or fix team.snapshotFile'),
+  ]
 }
 
 export async function checks({ runFn = run } = {}) {
@@ -201,6 +216,7 @@ export async function checks({ runFn = run } = {}) {
     try { evalPredicate(rule.when, ctx) } catch (e) { badRules.push(`${rule.name}: ${e.message}`) }
   }
   out.push(check('every skill "when" rule parses', badRules.length === 0, badRules.join('\n') || null))
+  out.push(...await teamChecks(raw.team))
 
   // --- macOS helpers ------------------------------------------------------------------
   const osa = await runFn('osascript', ['-e', 'return 1'])

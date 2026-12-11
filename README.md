@@ -193,13 +193,13 @@ dashboard only submits the slash command.
   { "name": "design-qa",           "when": "uiSubtasks && !review" },
   { "name": "ship",                "when": "branch && !review && !pr" },
   { "name": "ship ready",          "when": "pr.isDraft" },
-  { "name": "ci-fix",              "when": "pr.requiredChecks.failing" },
+  { "name": "ci-fix",              "when": "pr.failingCi" },
   { "name": "toggle-logan-env",    "when": "repo == 'PerformYard/Logan'" }
 ]
 ```
 
 A name can carry arguments: the button submits `/<name> <KEY>`, so `ship ready` runs `/ship ready PY-123`.
-Arrays count as false when empty, so `pr.requiredChecks.failing` holds only when a required check is failing.
+Arrays count as false when empty, so `pr.failingCi` holds only when a required CI check is failing. It leaves out the human gates in `humanGateChecks` (QA Code Review), which `pr.requiredChecks.failing` still includes.
 
 `when` sees `key`, `repo`, `slot`, `branch`, `plans`, `jira`, `uiSubtasks`, `pr` and `review`,
 with `!`, `&&`, `||`, `==`, `!=`, parentheses, single-quoted strings and dotted
