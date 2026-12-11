@@ -294,7 +294,9 @@ cause, rather than showing a blank board.
 
 **Merge button won't enable.** Its tooltip lists every blocker, not just the
 first. "Check status unknown" usually means `gh` auth expired — an unreadable
-check list blocks the gate rather than being assumed clean.
+check list blocks the gate rather than being assumed clean. A ticket whose Jira
+UI Review is "UI Review Required" also stays blocked until both Design Review and
+QA Testing are checked under Reviews Completed (`uiReview` in config).
 
 **Page says the UI is not built.** `node server.js` serves `dist/` but never builds
 it. Run `npm run build`, or start with `./bin/work-dash`, which rebuilds whenever

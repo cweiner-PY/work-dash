@@ -350,6 +350,11 @@ export function editorSpec(branch, config) {
 // deselected, wipes the last action's result, and replays the entrance animation on every card.
 // The plan checkbox is the one that matters — silently re-selecting a file the user removed
 // means the next launch hands Claude a file they had excluded.
+export function uiReviewTag(item) {
+  const missing = item?.missingUiReviews
+  return missing?.length ? `Missing UI review: ${missing.join(', ')}` : null
+}
+
 export function boardFingerprint(board) {
   if (!board) return ''
   return JSON.stringify({

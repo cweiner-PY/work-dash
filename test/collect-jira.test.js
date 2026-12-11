@@ -1,7 +1,7 @@
 // test/collect-jira.test.js
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeIssue, fetchPrimary, fetchByKeys, fetchSubtasks } from '../collect/jira.js'
+import { normalizeIssue, fetchPrimary, fetchByKeys, fetchSubtasks, uiReviewOf } from '../collect/jira.js'
 
 const config = {
   jiraSite: 'https://performyard.atlassian.net',
@@ -33,6 +33,7 @@ test('normalizes a raw issue', () => {
     // `raw.fields` above has no customfield_10020 key at all — the field is absent,
     // not merely null-valued.
     sprintFieldPresent: false,
+    uiReview: null,
     url: 'https://performyard.atlassian.net/browse/PY-13751',
   })
 })
@@ -464,4 +465,41 @@ test('fetchSubtasks: normalization maps every field, tolerating a missing parent
   assert.equal(orphans[0].key, 'PY-1-1')
   assert.equal(orphans[0].parentKey, null)
   assert.equal(orphans[0].parentSummary, null)
+})
+
+const uiSpec = {
+  field: 'customfield_10057', requiredValue: 'UI Review Required',
+  completedField: 'customfield_10864', completedValues: ['Design Review', 'QA Testing'],
+  fromStatus: 'Ready To Test',
+}
+
+test('uiReviewOf: not required when the UI Review field is another option or absent', () => {
+  assert.deepEqual(uiReviewOf({ customfield_10057: { value: 'UI Review Optional' } }, uiSpec), { required: false, missing: [] })
+  assert.deepEqual(uiReviewOf({}, uiSpec), { required: false, missing: [] })
+})
+
+test('uiReviewOf: required lists every unchecked review, in config order', () => {
+  const required = { customfield_10057: { value: 'UI Review Required' } }
+  assert.deepEqual(uiReviewOf(required, uiSpec), { required: true, missing: ['Design Review', 'QA Testing'] })
+  assert.deepEqual(uiReviewOf({ ...required, customfield_10864: [{ value: 'QA Testing' }] }, uiSpec),
+    { required: true, missing: ['Design Review'] })
+  assert.deepEqual(uiReviewOf({ ...required, customfield_10864: [{ value: 'QA Testing' }, { value: 'Design Review' }] }, uiSpec),
+    { required: true, missing: [] })
+})
+
+test('uiReviewOf: no spec configured yields null', () => {
+  assert.equal(uiReviewOf({ customfield_10057: { value: 'UI Review Required' } }, null), null)
+})
+
+test('search requests both UI review fields when uiReview is configured, and normalizes them', async () => {
+  let seenFields
+  const fetchImpl = async (_url, opts) => {
+    seenFields = JSON.parse(opts.body).fields
+    const issue = { ...raw, fields: { ...raw.fields, customfield_10057: { value: 'UI Review Required' }, customfield_10864: [{ value: 'QA Testing' }] } }
+    return { ok: true, status: 200, json: async () => ({ issues: [issue] }) }
+  }
+  const out = await fetchByKeys({ ...config, uiReview: uiSpec }, ['PY-13751'], { fetchImpl })
+  assert.ok(seenFields.includes('customfield_10057'))
+  assert.ok(seenFields.includes('customfield_10864'))
+  assert.deepEqual(out[0].uiReview, { required: true, missing: ['Design Review'] })
 })

@@ -1,7 +1,7 @@
 // test/lanes.test.js
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { assignLanes as rawAssignLanes, mergeGateFor, isMinePr, needsSprintFallback, changesAddressed, shortBranch } from '../lanes.js'
+import { assignLanes as rawAssignLanes, mergeGateFor, isMinePr, needsSprintFallback, changesAddressed, shortBranch, missingUiReviews } from '../lanes.js'
 
 // assignLanes reads item.branches — join.js builds them by pairing each PR with the checkout
 // on the same branch. These tests describe their inputs in the terms they are ABOUT (a PR, a
@@ -639,4 +639,43 @@ test('a Done ticket with a sibling PR still open does not offer either checkout 
   }))
   assert.equal(it.signals.reclaimable, false)
   assert.ok(!it.reasons.some((r) => /reclaimable/.test(r)))
+})
+
+// --- UI review required in Jira ---
+const uiConfig = { ...config, uiReview: { fromStatus: 'Ready To Test' } }
+const uiRequired = (missing, status = 'Ready To Test') =>
+  jira({ status, uiReview: { required: true, missing } })
+
+test('merge gate blocks while a required UI review is incomplete, at any status', () => {
+  const g = mergeGateFor(pr({ reviewDecision: 'APPROVED' }), uiRequired(['Design Review'], 'In Code Review'))
+  assert.equal(g.allowed, false)
+  assert.ok(g.blockers.some((b) => b.includes('Design Review')))
+})
+
+test('merge gate passes once both reviews are checked, or when UI review is not required', () => {
+  assert.equal(mergeGateFor(pr({ reviewDecision: 'APPROVED' }), uiRequired([])).allowed, true)
+  assert.equal(mergeGateFor(pr({ reviewDecision: 'APPROVED' }), jira({ uiReview: { required: false, missing: [] } })).allowed, true)
+})
+
+test('missingUiReviews only reports from the configured status onward', () => {
+  assert.equal(missingUiReviews(uiRequired(['Design Review'], 'In Code Review'), uiConfig), null)
+  assert.deepEqual(missingUiReviews(uiRequired(['Design Review'], 'Ready To Test'), uiConfig), ['Design Review'])
+  assert.deepEqual(missingUiReviews(uiRequired(['QA Testing'], 'Ready To Merge'), uiConfig), ['QA Testing'])
+  assert.equal(missingUiReviews(uiRequired([], 'Ready To Merge'), uiConfig), null)
+  assert.equal(missingUiReviews(uiRequired(['Design Review']), config), null, 'no uiReview config, no tag')
+})
+
+test('an approved PR held only by missing UI reviews waits instead of saying "merge it"', () => {
+  const it = assignLanes([item({ jira: uiRequired(['Design Review', 'QA Testing']), prs: [pr({ reviewDecision: 'APPROVED' })] })], uiConfig)[0]
+  assert.equal(it.lane, 'waiting')
+  assert.deepEqual(it.missingUiReviews, ['Design Review', 'QA Testing'])
+  assert.ok(it.reasons.includes('awaiting Design Review and QA Testing in Jira'))
+  assert.ok(!it.reasons.some((r) => r.includes('merge it')))
+})
+
+test('before Ready To Test the item carries no UI review tag or reason, but merge stays blocked', () => {
+  const it = assignLanes([item({ jira: uiRequired(['Design Review'], 'In Code Review'), prs: [pr({ reviewDecision: 'APPROVED' })] })], uiConfig)[0]
+  assert.equal(it.missingUiReviews, null)
+  assert.ok(!it.reasons.some((r) => r.includes('in Jira')))
+  assert.equal(it.branches[0].mergeGate.allowed, false)
 })

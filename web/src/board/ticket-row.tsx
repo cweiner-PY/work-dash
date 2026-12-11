@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ChevronRight, HardDrive } from 'lucide-react'
+import { uiReviewTag } from '@shared/board-display.js'
 import { Badge } from '@/components/ui/badge'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { useBoardContext } from '@/board/board-context'
@@ -34,6 +35,7 @@ export function TicketRow({ item, urgent, showStatus }: TicketRowProps) {
   const { items, reveal } = useBoardContext()
   const [open, setOpen] = useState(false)
   const urgentSubtasks = subtasksNeedingYou(item, items)
+  const uiTag = uiReviewTag(item)
 
   useEffect(() => {
     if (!reveal) return
@@ -78,6 +80,9 @@ export function TicketRow({ item, urgent, showStatus }: TicketRowProps) {
               <span className="rounded bg-danger/10 px-1.5 py-0.5 text-xs font-medium text-danger-ink">
                 {urgentSubtasks} {urgentSubtasks === 1 ? 'subtask needs' : 'subtasks need'} you
               </span>
+            )}
+            {uiTag && (
+              <span className="rounded bg-warning/10 px-1.5 py-0.5 text-xs font-medium text-warning-ink">{uiTag}</span>
             )}
             {showStatus && item.jira?.status && <Badge variant="secondary">{statusLabel(item.jira.status)}</Badge>}
             {pullRequestsOf(item).map((pr) => <PrChip key={`${pr.repo}#${pr.number}`} pr={pr} />)}

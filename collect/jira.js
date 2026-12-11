@@ -13,7 +13,14 @@ function extractActiveSprint(value) {
 
 // sprintField is instance-specific (config.jiraSprintField) and is threaded through
 // from search() rather than hardcoded here.
-export function normalizeIssue(raw, jiraSite, sprintField = 'customfield_10020') {
+export function uiReviewOf(fields, spec) {
+  if (!spec) return null
+  if (fields?.[spec.field]?.value !== spec.requiredValue) return { required: false, missing: [] }
+  const done = new Set((fields[spec.completedField] ?? []).map((option) => option?.value))
+  return { required: true, missing: spec.completedValues.filter((value) => !done.has(value)) }
+}
+
+export function normalizeIssue(raw, jiraSite, sprintField = 'customfield_10020', uiReview = null) {
   const f = raw.fields ?? {}
   return {
     key: raw.key,
@@ -31,6 +38,7 @@ export function normalizeIssue(raw, jiraSite, sprintField = 'customfield_10020')
     // from "jiraSprintField is misconfigured for this instance". See needsSprintFallback
     // in lanes.js, the actual consumer of this flag.
     sprintFieldPresent: Object.prototype.hasOwnProperty.call(f, sprintField),
+    uiReview: uiReviewOf(f, uiReview),
     url: `${jiraSite}/browse/${raw.key}`,
   }
 }
@@ -67,7 +75,8 @@ const MAX_RESULTS = 100
 // requests it.
 async function search(config, jql, { fetchImpl = fetch, fields, normalize = normalizeIssue } = {}) {
   const sprintField = config.jiraSprintField ?? 'customfield_10020'
-  const effectiveFields = fields ?? [...FIELDS, sprintField]
+  const uiReviewFields = config.uiReview ? [config.uiReview.field, config.uiReview.completedField] : []
+  const effectiveFields = fields ?? [...FIELDS, sprintField, ...uiReviewFields]
   const res = await fetchImpl(`${config.jiraSite}/rest/api/3/search/jql`, {
     method: 'POST',
     headers: {
@@ -94,7 +103,7 @@ async function search(config, jql, { fetchImpl = fetch, fields, normalize = norm
       `may have more. Only the first ${MAX_RESULTS} are shown. Narrow the JQL filter.`
     )
   }
-  return issues.map((raw) => normalize(raw, config.jiraSite, sprintField))
+  return issues.map((raw) => normalize(raw, config.jiraSite, sprintField, config.uiReview ?? null))
 }
 
 // Jira's /search/jql returns HTTP 200 with an EMPTY issue list when the credentials are

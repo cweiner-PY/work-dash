@@ -1,8 +1,10 @@
 // lanes.js — PURE. No fs, no child_process, no clock.
 
-export function mergeGateFor(pr) {
+export function mergeGateFor(pr, jira = null) {
   if (!pr) return { allowed: false, blockers: ['no PR'] }
   const blockers = []
+  const uiReview = jira?.uiReview
+  if (uiReview?.required && uiReview.missing.length) blockers.push(`UI review not complete in Jira: missing ${uiReview.missing.join(', ')}`)
   if (pr.reviewDecision !== 'APPROVED') blockers.push(`not approved (${pr.reviewDecision ?? 'no review'})`)
   if (pr.mergeable !== 'MERGEABLE') blockers.push(`not mergeable (${pr.mergeable})`)
   if (pr.isDraft) blockers.push('draft')
@@ -101,12 +103,22 @@ function labelReason(item, branch, reason) {
 // `itemHasMyPr` is deliberately item-scoped, not branch-scoped: a checkout on a Done ticket
 // is only fair game when the user has no open PR on that ticket AT ALL. A sibling branch
 // still in review means the work is not finished, whichever branch the checkout holds.
-function assessBranch(branch, { item, config, foreign, stale, itemHasMyPr, humanGates }) {
+export function missingUiReviews(jira, config) {
+  const spec = config.uiReview
+  const review = jira?.uiReview
+  if (!spec || !review?.required || !review.missing.length) return null
+  const order = config.inFlightStatusOrder ?? []
+  const from = order.indexOf(spec.fromStatus)
+  const at = order.indexOf(jira.status)
+  return from !== -1 && at >= from ? review.missing : null
+}
+
+function assessBranch(branch, { item, config, foreign, stale, itemHasMyPr, humanGates, uiMissing }) {
   const pr = branch.pr
   const myPr = pr && isMinePr(pr) ? pr : null
   const reviewPr = pr && pr.isMine === false ? pr : null
   const slot = branch.slot
-  const gate = mergeGateFor(myPr)
+  const gate = mergeGateFor(myPr, item.jira)
   const reasons = []
 
   // --- checkout facts ---
@@ -166,12 +178,14 @@ function assessBranch(branch, { item, config, foreign, stale, itemHasMyPr, human
   // CI is your problem either way.
   const addressed = changesAddressed(myPr)
   const gateHeld = failingGates.length > 0 && failingCi.length === 0
+  const uiHeld = Boolean(uiMissing?.length)
   if (!lane && myPr && !myPr.isDraft && failingCi.length === 0 &&
-      (myPr.reviewDecision === 'REVIEW_REQUIRED' || addressed || gateHeld)) {
+      (myPr.reviewDecision === 'REVIEW_REQUIRED' || addressed || gateHeld || uiHeld)) {
     lane = 'waiting'
     if (addressed) reasons.push(`changes pushed — awaiting re-review on #${myPr.number}`)
     else if (myPr.reviewDecision === 'REVIEW_REQUIRED') reasons.push(`awaiting review on #${myPr.number}`)
     if (gateHeld) reasons.push(`awaiting ${failingGates.join(', ')} on #${myPr.number}`)
+    if (uiHeld) reasons.push(`awaiting ${uiMissing.join(' and ')} in Jira`)
   }
 
   // --- lane 3: in flight ---
@@ -211,8 +225,9 @@ export function assignLanes(items, config) {
     if (foreign) reasons.push(`assigned to ${item.jira.assignee}`)
     if (stale) reasons.push('ticket is Done')
 
+    const uiMissing = missingUiReviews(item.jira, config)
     const branches = (item.branches ?? []).map((b) =>
-      assessBranch(b, { item, config, foreign, stale, itemHasMyPr: myPrs.length > 0, humanGates }))
+      assessBranch(b, { item, config, foreign, stale, itemHasMyPr: myPrs.length > 0, humanGates, uiMissing }))
 
     // Snapshot before the branch reasons are folded in: the card renders these at ticket level
     // and each branch's own reasons inside that branch's block, where the block itself says
@@ -255,7 +270,7 @@ export function assignLanes(items, config) {
     const statusGroup = item.jira?.status ?? 'no ticket'
     const idx = order.indexOf(statusGroup)
 
-    return { ...item, branches, lane, reasons, ticketReasons,
+    return { ...item, branches, lane, reasons, ticketReasons, missingUiReviews: uiMissing,
              signals: { foreign, stale, reclaimable: branches.some((b) => b.reclaimable) },
              statusGroup, sortIndex: idx === -1 ? Infinity : idx }
   })

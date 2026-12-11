@@ -21,7 +21,7 @@ export async function mergePr({ item, prNumber, confirmed = false }, { run = def
   }
 
   // The UI's disabled button is a convenience. This is the authority.
-  const gate = mergeGateFor(pr)
+  const gate = mergeGateFor(pr, item.jira)
   if (!gate.allowed) {
     return { ok: false, message: `Cannot merge #${pr.number}: ${gate.blockers.join('; ')}` }
   }

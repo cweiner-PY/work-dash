@@ -66,6 +66,7 @@ export type Item = {
   subtasks: Subtask[]
   reasons: string[]
   ticketReasons?: string[]
+  missingUiReviews?: string[] | null
   nestedUnder?: string | null
   signals?: { stale: boolean; foreign: boolean; reclaimable: boolean }
 }

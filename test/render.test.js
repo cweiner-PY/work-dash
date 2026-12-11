@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { groupForDisplay, sourceChip, prChecksChip, prBehindChip, summarizeSubtasks, updateBranchSpec, hasBranch, needsRepoChoice, repoLabel, refreshLabel, editorSpec, idleChip, shouldCollect,
          slotHolding, idleSlotsLine, branchLabel, shortBranchName, checkoutNameOf, ownPrOf, reviewSpecOf,
-         branchExpanded, branchSummary, plansSummary, boardFingerprint } from '../shared/board-display.js'
+         branchExpanded, branchSummary, plansSummary, boardFingerprint, uiReviewTag } from '../shared/board-display.js'
 
 const it = (o) => ({ id: o.id, lane: o.lane, statusGroup: o.statusGroup ?? 'no ticket',
   sortIndex: o.sortIndex ?? Infinity, signals: { foreign: false, stale: false, reclaimable: false, ...o.signals },
@@ -752,4 +752,11 @@ test('boardFingerprint of nothing is a stable empty string, not a throw', () => 
   assert.equal(boardFingerprint(undefined), '')
   // and an empty board is distinguishable from no board at all
   assert.notEqual(boardFingerprint(bd({ items: [] })), '')
+})
+
+test('uiReviewTag names the missing reviews, and is null when nothing is missing', () => {
+  assert.equal(uiReviewTag({ missingUiReviews: ['Design Review', 'QA Testing'] }), 'Missing UI review: Design Review, QA Testing')
+  assert.equal(uiReviewTag({ missingUiReviews: null }), null)
+  assert.equal(uiReviewTag({ missingUiReviews: [] }), null)
+  assert.equal(uiReviewTag({}), null)
 })

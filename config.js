@@ -36,6 +36,13 @@ const DEFAULTS = {
   ],
   skills: [],
   team: null,
+  uiReview: {
+    field: 'customfield_10057',
+    requiredValue: 'UI Review Required',
+    completedField: 'customfield_10864',
+    completedValues: ['Design Review', 'QA Testing'],
+    fromStatus: 'Ready To Test',
+  },
 }
 
 // A generically-named optional file for anyone who keeps one cross-tool config. This used

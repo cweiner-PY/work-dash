@@ -102,3 +102,13 @@ test('dry run does not merge', async () => {
   assert.equal(ran, false)
   assert.match(r.detail, /gh pr merge 7230/)
 })
+
+test('refuses to merge while a required UI review is incomplete in Jira', async () => {
+  let ran = 0
+  const blocked = { ...item(pr()), jira: { uiReview: { required: true, missing: ['Design Review'] } } }
+  const r = await mergePr({ item: blocked, prNumber: 7230, confirmed: true },
+    { run: async () => { ran++; return { code: 0, stdout: 'merged', stderr: '' } } })
+  assert.equal(r.ok, false)
+  assert.equal(ran, 0)
+  assert.match(r.message, /Design Review/)
+})
