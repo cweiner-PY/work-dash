@@ -3,7 +3,10 @@ import { TriangleAlert } from 'lucide-react'
 import { csmFlags, formatHours, formatPercent, jqlUrl, prSearchUrl, sprintLabel, sumAcross, topParents } from '@shared/team-format.js'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { ExternalLink, JiraCount, KeyLink, KeyList } from '@/team/team-links'
+import { SprintOverview } from '@/team/sprint-overview'
+import { TeamSection } from '@/team/team-section'
 import { SprintBarChart, type Series } from '@/team/sprint-bar-chart'
 import { TeamSkills } from '@/team/team-skills'
 import { TeamTable } from '@/team/team-table'
@@ -23,7 +26,7 @@ function Panel({ title, description, children, className }: { title: ReactNode; 
   return (
     <Card className={`min-w-0 gap-4 py-5 ${className ?? ''}`}>
       <CardHeader className="px-5">
-        <h2 className="text-sm leading-none font-semibold">{title}</h2>
+        <h3 className="text-sm leading-none font-semibold">{title}</h3>
         {description && <CardDescription>{description}</CardDescription>}
       </CardHeader>
       <CardContent className="flex flex-col gap-4 px-5">{children}</CardContent>
@@ -32,11 +35,11 @@ function Panel({ title, description, children, className }: { title: ReactNode; 
 }
 
 function Grid({ children }: { children: ReactNode }) {
-  return <div className="grid gap-4 lg:grid-cols-2">{children}</div>
+  return <div className="grid items-start gap-4 lg:grid-cols-2">{children}</div>
 }
 
 function SubHeading({ children }: { children: ReactNode }) {
-  return <h3 className="flex flex-wrap items-center gap-2 text-sm font-medium">{children}</h3>
+  return <h4 className="flex flex-wrap items-center gap-2 text-sm font-medium">{children}</h4>
 }
 
 export function TeamView({ team, jiraSite }: { team: Team; jiraSite: string }) {
@@ -53,7 +56,7 @@ export function TeamView({ team, jiraSite }: { team: Team; jiraSite: string }) {
   const statuses = Object.keys(metrics.timeInStatus[0]?.medianHours ?? {})
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       {(team.errors?.length ?? 0) > 0 && (
         <Alert>
           <TriangleAlert className="text-warning-ink" />
@@ -64,11 +67,20 @@ export function TeamView({ team, jiraSite }: { team: Team; jiraSite: string }) {
         </Alert>
       )}
 
-      <Panel title="Pod-lead skills" description={`Each opens Claude in ${team.notesDir ?? 'the pod notes folder'}.`}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <h2 tabIndex={0} className="rounded-sm text-xs font-medium text-muted-foreground">Pod-lead skills</h2>
+          </TooltipTrigger>
+          <TooltipContent>Each opens Claude in {team.notesDir ?? 'the pod notes folder'}.</TooltipContent>
+        </Tooltip>
         <TeamSkills skills={team.skills ?? []} />
-      </Panel>
+      </div>
 
-      <Grid>
+      <SprintOverview team={team} jiraSite={jiraSite} />
+
+      <TeamSection id="trends" title="Trends" summary={`Velocity, bugs, CSM triage, waits and PR flow over the last ${sprints.length} sprints`}>
+        <Grid>
         <Panel title="Velocity" description={`Story points on the pod at sprint start vs. done by sprint end. ${CLICK_HINT}`}>
           <SprintBarChart title="Velocity per sprint" sprints={sprints} rows={metrics.velocity} series={[COMMITTED, COMPLETED]} jiraSite={jiraSite} />
           <TeamTable headers={sprintHeaders} numeric={[-1]} rows={[
@@ -90,9 +102,8 @@ export function TeamView({ team, jiraSite }: { team: Team; jiraSite: string }) {
             cells: [<KeyLink jiraSite={jiraSite} issueKey={row.parentKey} />, row.count],
           }))} />
         </Panel>
-      </Grid>
-
-      <Grid>
+        </Grid>
+        <Grid>
         <Panel title="Escaped vs. caught" description={`Escaped: Bug and CSM Reported Bug landing on the pod. Caught: Bug Sub-task. ${CLICK_HINT}`}>
           <SprintBarChart title="Escaped vs. caught bugs" sprints={sprints} rows={metrics.escapedVsCaught} series={[ESCAPED, CAUGHT]} jiraSite={jiraSite} />
           <TeamTable headers={sprintHeaders} numeric={[-1]} rows={[
@@ -100,12 +111,6 @@ export function TeamView({ team, jiraSite }: { team: Team; jiraSite: string }) {
             { key: 'caught', cells: ['Caught in dev', ...metrics.escapedVsCaught.map((row) => <JiraCount jiraSite={jiraSite} keys={row.caughtKeys} value={row.caught} />)] },
             { key: 'ratio', cells: ['Caught ratio', ...metrics.escapedVsCaught.map((row) => formatPercent(row.caughtRatio))] },
           ]} />
-          <TeamTable headers={['Product Area', 'Escaped', 'Caught']} numeric={[1, 2]} rows={Object.entries(areas)
-            .sort((left, right) => right[1].escaped - left[1].escaped)
-            .map(([area, counts]) => ({
-              key: area,
-              cells: [area, <JiraCount jiraSite={jiraSite} keys={counts.escapedKeys} />, <JiraCount jiraSite={jiraSite} keys={counts.caughtKeys} />],
-            }))} />
         </Panel>
         <Panel title="CSM triage" description="From landing on the pod until converted to Bug or closed.">
           <TeamTable headers={sprintHeaders} numeric={[-1]} rows={[
@@ -142,10 +147,9 @@ export function TeamView({ team, jiraSite }: { team: Team; jiraSite: string }) {
             }
           })} />
         </Panel>
-      </Grid>
-
-      <Grid>
-        <Panel title="Bug intake by Product Area" description="Escaped bugs landing on the pod, per sprint.">
+        </Grid>
+        <Grid>
+        <Panel className="lg:col-span-2" title="Bug intake by Product Area" description="Escaped bugs landing on the pod, per sprint.">
           <TeamTable headers={['Product Area', ...labels, 'Total']} numeric={[-1]} rows={intakeAreas.map((area) => ({
             key: area,
             cells: [
@@ -156,22 +160,15 @@ export function TeamView({ team, jiraSite }: { team: Team; jiraSite: string }) {
           }))} />
           <TeamTable headers={['Type as it landed', 'Total']} numeric={[1]} rows={Object.entries(types).map(([type, count]) => ({ key: type, cells: [type, count] }))} />
         </Panel>
-        <Panel title={`Open escaped bugs (${metrics.openEscaped.length})`}>
-          <TeamTable headers={['Ticket', 'Summary', 'Area', 'Age']} numeric={[3]} empty="None open." rows={metrics.openEscaped.map((row) => ({
-            key: row.key,
-            cells: [<KeyLink jiraSite={jiraSite} issueKey={row.key} />, row.summary, row.productArea, `${row.ageDays}d`],
-          }))} />
-        </Panel>
-      </Grid>
-
-      <Grid>
+        </Grid>
+        <Grid>
         <Panel title="Where tickets wait" description="Median time in each status for tickets done in the sprint.">
           <TeamTable headers={['Status', ...labels]} numeric={[-1]} rows={statuses.map((name) => ({
             key: name,
             cells: [name, ...metrics.timeInStatus.map((row) => {
               const keys = row.keysByStatus?.[name]
               return (
-                <ExternalLink href={jqlUrl(jiraSite, keys)} title={keys?.length ? `Open the ${keys.length} tickets behind this median in Jira` : null}>
+                <ExternalLink quiet href={jqlUrl(jiraSite, keys)} title={keys?.length ? `Open the ${keys.length} tickets behind this median in Jira` : null}>
                   {formatHours(row.medianHours[name])}
                 </ExternalLink>
               )
@@ -183,6 +180,7 @@ export function TeamView({ team, jiraSite }: { team: Team; jiraSite: string }) {
             { key: 'merged', cells: ['Merged', ...metrics.prFlow.map((row, index) => (team.github && row.count
               ? (
                 <ExternalLink
+                  quiet
                   href={prSearchUrl(team.github, sprints[index])}
                   title="Search GitHub for the pod's merged PRs in this sprint. GitHub can't filter to pod tickets, so it may list a few more."
                 >
@@ -194,30 +192,33 @@ export function TeamView({ team, jiraSite }: { team: Team; jiraSite: string }) {
             { key: 'size', cells: ['Median size (lines)', ...metrics.prFlow.map((row) => row.medianSize ?? '—')] },
           ]} />
         </Panel>
-      </Grid>
+        </Grid>
+      </TeamSection>
 
-      <Grid>
-        <Panel title="Workload" description="Tickets in progress right now, by assignee.">
-          <TeamTable headers={['Person', 'In flight', 'Tickets']} numeric={[1]} rows={metrics.workload.map((row) => ({
-            key: row.name,
-            cells: [
-              <ExternalLink href={jqlUrl(jiraSite, row.keys)} title={row.keys.length ? `Open ${row.name}'s ${row.keys.length} in-flight tickets in Jira` : null}>
-                {row.name}
-              </ExternalLink>,
-              <JiraCount jiraSite={jiraSite} keys={row.keys} />,
-              <KeyList jiraSite={jiraSite} keys={row.keys} />,
-            ],
+      <TeamSection id="detail" title="Detail" summary="Product areas, open escaped bugs, single-person areas, repeat bugs, backward moves">
+        <Grid>
+        <Panel title="Escaped and caught by Product Area" description="Totals across the window.">
+          <TeamTable headers={['Product Area', 'Escaped', 'Caught']} numeric={[1, 2]} rows={Object.entries(areas)
+            .sort((left, right) => right[1].escaped - left[1].escaped)
+            .map(([area, counts]) => ({
+              key: area,
+              cells: [area, <JiraCount jiraSite={jiraSite} keys={counts.escapedKeys} />, <JiraCount jiraSite={jiraSite} keys={counts.caughtKeys} />],
+            }))} />
+        </Panel>
+        <Panel title={`Open escaped bugs (${metrics.openEscaped.length})`}>
+          <TeamTable headers={['Ticket', 'Summary', 'Area', 'Age']} numeric={[3]} empty="None open." rows={metrics.openEscaped.map((row) => ({
+            key: row.key,
+            cells: [<KeyLink jiraSite={jiraSite} issueKey={row.key} />, row.summary, row.productArea, `${row.ageDays}d`],
           }))} />
         </Panel>
+        </Grid>
+        <Grid>
         <Panel title="Single-person areas" description="Product Areas where only one person was assignee or PR author this window.">
           <TeamTable headers={['Product Area', 'Person', 'Tickets']} rows={metrics.soloAreas.map((row) => ({
             key: `${row.productArea}::${row.person}`,
             cells: [row.productArea, row.person, <KeyList jiraSite={jiraSite} keys={row.keys} />],
           }))} />
         </Panel>
-      </Grid>
-
-      <Grid>
         <Panel title="Repeat bugs" description="Bugs linked to a ticket that was already done.">
           <TeamTable headers={sprintHeaders} numeric={[-1]} rows={[
             { key: 'count', cells: ['Count', ...metrics.repeatBugs.map((row) => <JiraCount jiraSite={jiraSite} keys={row.pairs.map((pair) => pair.key)} />)] },
@@ -227,6 +228,8 @@ export function TeamView({ team, jiraSite }: { team: Team; jiraSite: string }) {
             cells: [<KeyLink jiraSite={jiraSite} issueKey={pair.key} />, <KeyLink jiraSite={jiraSite} issueKey={pair.linkedKey} />],
           }))} />
         </Panel>
+        </Grid>
+        <Grid>
         <Panel title="Backward moves" description="Status moved back down the flow. Usually a mis-click; not used in other metrics.">
           <TeamTable headers={sprintHeaders} numeric={[-1]} rows={[
             { key: 'count', cells: ['Count', ...metrics.backwardMoves.map((row) => (
@@ -238,7 +241,8 @@ export function TeamView({ team, jiraSite }: { team: Team; jiraSite: string }) {
             cells: [<KeyLink jiraSite={jiraSite} issueKey={move.key} />, move.from, move.to],
           }))} />
         </Panel>
-      </Grid>
+        </Grid>
+      </TeamSection>
     </div>
   )
 }
