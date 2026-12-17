@@ -61,7 +61,8 @@ export function runsArea({ db, insert, timestamp }) {
          ORDER BY runs.started_at DESC, run_items.id DESC LIMIT 1`,
       ).get(repo, branch, headBefore)
       if (!row) return null
-      return { outcome: row.outcome, baseHead: fromJson(row.detail)?.baseHead ?? null, at: row.started_at }
+      const detail = fromJson(row.detail)
+      return { outcome: row.outcome, baseHead: detail?.baseHead ?? null, at: row.started_at, detail }
     },
   }
 }

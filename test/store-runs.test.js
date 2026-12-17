@@ -75,6 +75,7 @@ test('lastOutcome finds the latest item for a head', () => {
   assert.equal(found.outcome, 'needs_you')
   assert.equal(found.baseHead, 'abc')
   assert.equal(found.at, '2026-12-17T14:02:00.000Z')
+  assert.deepEqual(found.detail, { baseHead: 'abc' })
   assert.equal(store.lastOutcome({ ...key, headBefore: 'other' }), null)
   store.close()
 })
