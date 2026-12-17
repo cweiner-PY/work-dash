@@ -70,13 +70,18 @@ export async function whichTool(tool, { run = defaultRun } = {}) {
 const domain = () => `gui/${process.getuid()}`
 
 async function install({ run }) {
+  const config = loadConfig()
   const toolPaths = []
   for (const tool of AGENT_TOOLS) {
     const toolPath = await whichTool(tool, { run })
     if (!toolPath) throw new Error(`${tool} is not on this shell's PATH; install it or fix PATH, then run again`)
     toolPaths.push(toolPath)
   }
-  const config = loadConfig()
+  for (const checkout of Object.values(config.automations.checkouts ?? {})) {
+    const tool = checkout.install?.[0]
+    const toolPath = tool ? await whichTool(tool, { run }) : null
+    if (toolPath) toolPaths.push(toolPath)
+  }
   const logPath = join(config.automations.logsDir, 'server.log')
   mkdirSync(config.automations.logsDir, { recursive: true })
   mkdirSync(dirname(PLIST_PATH), { recursive: true })

@@ -116,3 +116,10 @@ test('a child that ignores SIGTERM is killed with SIGKILL', () => withLog(async 
   assert.deepEqual(signals, ['SIGTERM', 'SIGKILL'])
   assert.equal(spawned.error, 'timed out')
 }))
+
+test('the job session is marked so hooks can tell it apart', () => withLog(async (logPath) => {
+  const fake = fakeSpawn()
+  await spawnSkill({ cwd: '/auto/PY', prompt: 'x', timeoutMs: 1000, logPath }, { spawn: fake.spawn })
+  assert.equal(fake.spawned[0].options.env.WORK_DASH_JOB, '1')
+  assert.equal(fake.spawned[0].options.env.PATH, process.env.PATH)
+}))

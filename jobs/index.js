@@ -32,3 +32,20 @@ export function createJobs({ config, store, notifier, getBoard, run, now, dry = 
 
   return { names: Object.keys(runners), startJob }
 }
+
+export function createJobGate(names) {
+  let jobs = null
+  let refusal = 'starting up'
+  return {
+    names,
+    startJob(name, trigger) {
+      return jobs ? jobs.startJob(name, trigger) : { ok: false, message: refusal }
+    },
+    open(ready) {
+      jobs = ready
+    },
+    fail(message) {
+      refusal = `automations are off: ${message}`
+    },
+  }
+}

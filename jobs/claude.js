@@ -59,7 +59,7 @@ export function spawnSkill({ cwd, prompt, allowedTools = JOB_ALLOWED_TOOLS, time
       clearTimeout(escalation)
       log.end(() => resolve(value))
     }
-    const child = spawn('claude', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn('claude', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WORK_DASH_JOB: '1' } })
     const timer = setTimeout(() => {
       timedOut = true
       child.kill('SIGTERM')

@@ -35,6 +35,7 @@ function fakeRun(replies = {}) {
       }
     }
     if (line.startsWith('git rev-list')) return { code: 0, stdout: '0\n', stderr: '' }
+    if (line.endsWith('branch --show-current')) return { code: 0, stdout: 'py-1\n', stderr: '' }
     return { code: 0, stdout: '', stderr: '' }
   }
   const ran = (pattern) => calls.some((call) => [call.cmd, ...call.args].join(' ').includes(pattern))
@@ -91,7 +92,7 @@ test('behind and mergeable calls gh pr update-branch and records updated', async
 })
 
 test('a failed gh pr update-branch is a failed item with the reason', async () => {
-  const outcome = await sync([{ pr: pr(1) }], { replies: { 'pr update-branch': { code: 1, stderr: 'HTTP 422: merge conflict' } } })
+  const outcome = await sync([{ pr: pr(1) }], { replies: { 'pr update-branch': { code: 1, stderr: 'HTTP 422: head branch is protected' } } })
   assert.equal(outcome.items[0].outcome, 'failed')
   assert.match(JSON.parse(outcome.items[0].detail).reason, /422/)
   assert.equal(outcome.store.lastRun('branch-sync').status, 'partial')
@@ -304,4 +305,32 @@ test('the watching set is cleared when the watch throws', async () => {
     { run: fakeRun().run, now, getBoard: async () => boardOf([{ pr: pr(1) }]), watchCi: async () => { throw new Error('watch died') } },
   ))
   assert.deepEqual([...watching], [])
+})
+
+test('a slot that moved to another branch during the run is not pulled', async () => {
+  const outcome = await sync([{ pr: pr(1), slotDir: '/Users/me/Work/PY-1' }], {
+    replies: { 'branch --show-current': { stdout: 'py-other\n' } },
+  })
+  assert.ok(!outcome.fake.ran('pull'))
+  const behind = outcome.events.find((event) => event.kind === 'slot_left_behind')
+  assert.deepEqual(JSON.parse(behind.payload), { slot: 'PY-1', error: 'slot is on py-other now' })
+})
+
+test('a slot that became dirty during the run is not pulled', async () => {
+  let statusCalls = 0
+  const store = openStore(':memory:', { now })
+  const outcome = await sync([{ pr: pr(1), slotDir: '/Users/me/Work/PY-1' }], {
+    store,
+    replies: { 'status --porcelain': { get stdout() { statusCalls++; return statusCalls > 1 ? ' M a.ts\n' : '' } } },
+  })
+  assert.ok(!outcome.fake.ran('pull'))
+  assert.ok(outcome.events.some((event) => event.kind === 'slot_left_behind'))
+})
+
+test('an update-branch refused for a conflict goes to resolve', async () => {
+  const outcome = await sync([{ pr: pr(1) }], {
+    replies: { 'update-branch': { code: 1, stderr: 'GraphQL: merge conflict between base and head (updatePullRequestBranch)' } },
+  })
+  assert.deepEqual(outcome.resolved.map((target) => target.prNumber), [1])
+  assert.equal(outcome.items[0].outcome, 'conflict_resolved')
 })

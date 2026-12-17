@@ -26,6 +26,8 @@ function fakeRun(pollReplies, extra = {}) {
       if (line.includes(pattern)) return { code: 0, stdout: '', stderr: '', ...reply }
     }
     if (line.includes('rev-parse --short HEAD')) return { code: 0, stdout: 'f1x0001\n', stderr: '' }
+    if (line.includes('rev-parse HEAD')) return { code: 0, stdout: 'fix2\n', stderr: '' }
+    if (line.includes('rev-parse origin/py-1')) return { code: 0, stdout: 'sha1\n', stderr: '' }
     if (line.includes('hash-object')) return { code: 0, stdout: 'lock\n', stderr: '' }
     return { code: 0, stdout: '', stderr: '' }
   }
@@ -37,7 +39,7 @@ function fakeNotifier() {
   return { posts, post: async (message) => { posts.push(message); return { via: 'slack', channel: 'D1', ts: `2.${posts.length}` } }, update: async () => ({ ok: true }) }
 }
 
-async function watch(pollReplies, { outcome = 'updated', files, skill, extra, humanGateChecks } = {}) {
+async function watch(pollReplies, { outcome = 'updated', files, skill, extra, humanGateChecks, rollups } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'ci-watch-'))
   let clock = Date.parse('2026-12-17T16:00:00.000Z')
   const now = () => new Date(clock)
@@ -46,7 +48,7 @@ async function watch(pollReplies, { outcome = 'updated', files, skill, extra, hu
   const runId = store.startRun({ automation: 'branch-sync', trigger: 'manual' })
   store.addSlackMessage({ runId, channel: 'D1', ts: '1.0', kind: 'run-summary' })
   const itemId = store.addItem(runId, { repo: REPO, branch: 'py-1', headBefore: 'sha1', outcome })
-  const config = { humanGateChecks, automations: { logsDir: join(root, 'logs'), checkouts: { [REPO]: { kind: 'clone', dir: join(root, 'PY') } } } }
+  const config = { humanGateChecks, automations: { logsDir: join(root, 'logs'), checkouts: { [REPO]: { kind: 'clone', dir: join(root, 'PY'), rollups } } } }
   const fake = fakeRun(pollReplies, extra)
   const notifier = fakeNotifier()
   const skillCalls = []
@@ -171,15 +173,15 @@ test('60 minutes pending is ci_timeout', async () => {
   assert.equal(elapsedMinutes, 60)
 })
 
-test('rollup jobs are ignored', async () => {
+test('the deploy notification is never waited on', async () => {
   const { notifier } = await watch([[
-    check('Test Status', 'fail'), check('Python Test Status', 'fail'), check('Notify Deployment Ready', 'pending'), check('lint', 'pass'),
+    check('Test Status', 'pass'), check('Python Test Status', 'pass'), check('Notify Deployment Ready', 'pending'), check('lint', 'pass'),
   ]])
   assert.equal(notifier.posts[0].text, '✅ #7701 CI passed')
 })
 
 test('no checks is ci_none with no Slack post', async () => {
-  const { notifier, events } = await watch([[check('Test Status', 'pending')]])
+  const { notifier, events } = await watch([[]])
   assert.equal(notifier.posts.length, 0)
   assert.deepEqual(kinds(events), ['ci_watch_started', 'ci_none'])
 })
@@ -207,4 +209,69 @@ test('a failing human-gate check is ignored and the rest of CI decides', async (
   assert.deepEqual(notifier.posts, [{ text: '✅ #7701 CI passed', threadTs: '1.0' }])
   assert.deepEqual(kinds(events), ['ci_watch_started', 'ci_passed'])
   assert.equal(skillCalls.length, 0)
+})
+
+test('a first poll showing only a human gate keeps watching', async () => {
+  const { notifier, events } = await watch([
+    [check('QA Code Review', 'fail')],
+    [check('QA Code Review', 'fail'), check('test-web', 'pass')],
+  ], { humanGateChecks: ['QA Code Review'] })
+  assert.deepEqual(notifier.posts.map((post) => post.text), ['✅ #7701 CI passed'])
+  assert.deepEqual(kinds(events), ['ci_watch_started', 'ci_passed'])
+})
+
+test('a repo’s rollups must report before CI passes', async () => {
+  const { notifier, fake } = await watch([
+    [check('detect-js-changes', 'pass')],
+    [check('detect-js-changes', 'pass'), check('unit-tests', 'pending')],
+    [check('detect-js-changes', 'pass'), check('unit-tests', 'pass'), check('Test Status', 'pass')],
+  ], { rollups: ['Test Status'] })
+  assert.equal(fake.polls(), 3)
+  assert.deepEqual(notifier.posts.map((post) => post.text), ['✅ #7701 CI passed'])
+})
+
+test('a failing rollup with no failing job is reported under the rollup', async () => {
+  const { notifier } = await watch([
+    [check('detect-js-changes', 'pass'), check('Test Status', 'fail')],
+  ], { rollups: ['Test Status'] })
+  assert.deepEqual(notifier.posts.map((post) => post.text), ['⚠️ #7701 `Test Status` failed · not from this update, reported only'])
+})
+
+test('a fixed report with no new commit is not pushed', async () => {
+  const { notifier, fake } = await watch([[check('test-web', 'fail')]], {
+    outcome: 'conflict_resolved', files: [{ file: 'a.ts' }],
+    extra: { 'rev-parse HEAD': { stdout: 'sha1\n' } },
+    skill: async () => ({ code: 0, result: { outcome: 'fixed', commit: 'f1x0001', check: 'test-web' } }),
+  })
+  assert.ok(!fake.calls.some((call) => call.line.includes('git push')))
+  assert.match(notifier.posts[0].text, /ci-fix reported a fix but made no commit/)
+})
+
+test('two ci-fixes in one checkout run one at a time', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ci-lock-'))
+  let clock = Date.parse('2026-12-17T16:00:00.000Z')
+  const now = () => new Date(clock)
+  const store = openStore(':memory:', { now })
+  const runId = store.startRun({ automation: 'branch-sync', trigger: 'manual' })
+  const config = { automations: { logsDir: join(root, 'logs'), checkouts: { [REPO]: { kind: 'clone', dir: join(root, 'PY') } } } }
+  const fake = fakeRun([[check('test-web', 'fail')]])
+  let inFlight = 0
+  let most = 0
+  const runSkill = async () => {
+    inFlight++
+    most = Math.max(most, inFlight)
+    await new Promise((done) => setTimeout(done, 5))
+    inFlight--
+    return { code: 0, result: { outcome: 'not_ours', check: 'test-web', reason: 'flaky' } }
+  }
+  const second = { ...target, prNumber: 7702, head: 'py-2' }
+  try {
+    await watchCi([
+      { target, itemId: null, outcome: 'conflict_resolved', files: [{ file: 'a.ts' }] },
+      { target: second, itemId: null, outcome: 'conflict_resolved', files: [{ file: 'b.ts' }] },
+    ], { store, notifier: fakeNotifier(), runId, run: fake.run, runSkill, now, sleep: async (ms) => { clock += ms }, config })
+    assert.equal(most, 1)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

@@ -128,8 +128,10 @@ test('job checkouts default per repo, with ~ expanded', () => {
   const loaded = loadConfig({ local: base, shared: { docsDir: '/d' } })
   assert.deepEqual(loaded.automations.checkouts['PerformYard/PerformYard'], {
     kind: 'worktree', base: join(homedir(), 'Work/PerformYard'), dir: join(homedir(), 'Work/.auto/PY'),
+    lockfile: 'package-lock.json', install: ['npm', 'ci'], rollups: ['Test Status', 'Python Test Status'],
   })
   assert.deepEqual(loaded.automations.checkouts['PerformYard/Logan'], {
     kind: 'clone', dir: join(homedir(), 'Work/.auto/Logan'),
+    lockfile: 'bun.lock', install: ['bun', 'install', '--frozen-lockfile'], rollups: [],
   })
 })

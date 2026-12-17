@@ -47,8 +47,14 @@ const DEFAULTS = {
     dbPath: '~/.local/share/automations/automations.db',
     logsDir: '~/.local/share/automations/logs',
     checkouts: {
-      'PerformYard/PerformYard': { kind: 'worktree', base: '~/Work/PerformYard', dir: '~/Work/.auto/PY' },
-      'PerformYard/Logan': { kind: 'clone', dir: '~/Work/.auto/Logan' },
+      'PerformYard/PerformYard': {
+        kind: 'worktree', base: '~/Work/PerformYard', dir: '~/Work/.auto/PY',
+        lockfile: 'package-lock.json', install: ['npm', 'ci'], rollups: ['Test Status', 'Python Test Status'],
+      },
+      'PerformYard/Logan': {
+        kind: 'clone', dir: '~/Work/.auto/Logan',
+        lockfile: 'bun.lock', install: ['bun', 'install', '--frozen-lockfile'], rollups: [],
+      },
     },
   },
 }

@@ -198,15 +198,13 @@ test('teamChecks is empty when no team is configured', async () => {
   assert.deepEqual(await teamChecks(undefined, { isDirFn: async () => true }), [])
 })
 
-// --- automations ----------------------------------------------------------------------
-
 const autoConfig = {
   slack: {},
   automations: {
     dbPath: ':memory:',
     checkouts: {
       'PerformYard/PerformYard': { kind: 'worktree', base: '/w/PerformYard', dir: '/w/.auto/PY' },
-      'PerformYard/Logan': { kind: 'clone', dir: '/w/.auto/Logan' },
+      'PerformYard/Logan': { kind: 'clone', dir: '/w/.auto/Logan', install: ['bun', 'install', '--frozen-lockfile'] },
     },
   },
 }
@@ -301,4 +299,14 @@ test('a database that cannot be opened fails with the path', async () => {
   const db = named(await automationChecks(config, autoDeps()), /database/)
   assert.equal(db.ok, false)
   assert.match(db.detail, /\/dev\/null\/nope/)
+})
+
+test('a checkout’s install tool missing from the agent PATH fails', async () => {
+  const isFileFn = (path) => path.startsWith('/opt/homebrew/bin/') && !path.endsWith('/bun')
+  const run = async (cmd, args) => (cmd === 'which' && args[0] === 'bun'
+    ? { code: 0, stdout: '/Users/me/.bun/bin/bun\n', stderr: '' }
+    : goodRun(cmd, args))
+  const bun = named(await automationChecks(autoConfig, autoDeps({ runFn: run, isFileFn })), /^bun/)
+  assert.equal(bun.ok, false)
+  assert.match(bun.detail, /\/Users\/me\/\.bun\/bin/)
 })

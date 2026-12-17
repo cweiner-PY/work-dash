@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createScheduler, dueTrigger, recoverInterrupted } from '../jobs/scheduler.js'
-import { createJobs } from '../jobs/index.js'
+import { createJobGate, createJobs } from '../jobs/index.js'
 import { openStore } from '../store/db.js'
 
 const HOURS = [8, 11, 14, 17]
@@ -185,4 +185,18 @@ test('every run shares one watching set', async () => {
 test('an unknown job is refused', () => {
   const jobs = jobsWith(async () => {})
   assert.deepEqual(jobs.startJob('nope', 'manual'), { ok: false, message: 'unknown job: nope' })
+})
+
+test('job routes answer starting up until recovery is done', () => {
+  const gate = createJobGate(['branch-sync'])
+  assert.deepEqual(gate.names, ['branch-sync'])
+  assert.deepEqual(gate.startJob('branch-sync', 'manual'), { ok: false, message: 'starting up' })
+  gate.open({ startJob: (name, trigger) => ({ ok: true, runId: 3, name, trigger }) })
+  assert.deepEqual(gate.startJob('branch-sync', 'manual'), { ok: true, runId: 3, name: 'branch-sync', trigger: 'manual' })
+})
+
+test('job routes say automations are off when the store failed', () => {
+  const gate = createJobGate(['branch-sync'])
+  gate.fail('database is locked')
+  assert.deepEqual(gate.startJob('branch-sync', 'manual'), { ok: false, message: 'automations are off: database is locked' })
 })

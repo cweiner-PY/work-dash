@@ -146,7 +146,7 @@ async function agentCheck({ runFn, uid }) {
     detail: 'not installed — scheduled jobs run only while work-dash happens to be running.\nRun: work-dash agent install' }
 }
 
-async function toolChecks({ runFn, agentPath, isFileFn }) {
+async function toolChecks({ runFn, agentPath, isFileFn, tools }) {
   let path = agentPath
   if (!path) {
     const found = []
@@ -158,7 +158,7 @@ async function toolChecks({ runFn, agentPath, isFileFn }) {
   }
   const dirs = path.split(':').filter(Boolean)
   const out = []
-  for (const tool of JOB_TOOLS) {
+  for (const tool of tools) {
     const ok = dirs.some((dir) => isFileFn(join(dir, tool)))
     if (ok) { out.push(check(`${tool} on the agent's PATH`, true)); continue }
     const shellPath = await whichTool(tool, { run: runFn })
@@ -176,7 +176,9 @@ export async function automationChecks(config, {
   for (const [repo, checkout] of Object.entries(config.automations.checkouts ?? {})) {
     out.push(await jobCheckoutCheck(repo, checkout, { runFn, isDirFn }))
   }
-  out.push(...await toolChecks({ runFn, agentPath, isFileFn }))
+  const installTools = Object.values(config.automations.checkouts ?? {}).map((checkout) => checkout.install?.[0]).filter(Boolean)
+  const tools = [...new Set([...JOB_TOOLS, ...installTools])]
+  out.push(...await toolChecks({ runFn, agentPath, isFileFn, tools }))
   return out
 }
 

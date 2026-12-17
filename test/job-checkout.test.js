@@ -3,12 +3,13 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ensureJobCheckout, resetJobCheckout } from '../jobs/checkout.js'
+import { existsSync } from 'node:fs'
+import { ensureJobCheckout, installIfLockChanged, resetJobCheckout, withCheckoutLock } from '../jobs/checkout.js'
 
 function fakeRun({ exists = true, lockSha = 'lock1' } = {}) {
   const calls = []
   const run = async (cmd, args, options = {}) => {
-    calls.push({ cmd, args, cwd: options.cwd })
+    calls.push({ cmd, args, cwd: options.cwd, timeout: options.timeout })
     const line = [cmd, ...args].join(' ')
     if (line.includes('rev-parse --git-dir')) return { code: exists ? 0 : 128, stdout: '', stderr: '' }
     if (line.includes('hash-object')) return { code: 0, stdout: `${lockSha}\n`, stderr: '' }
@@ -70,10 +71,17 @@ test('a repo with no job checkout configured throws', async () => {
   await assert.rejects(ensureJobCheckout('Other/Repo', configFor('/x'), { run: fakeRun().run }), /no job checkout configured for Other\/Repo/)
 })
 
+test('creating a checkout installs nothing and allows ten minutes', () => withDir(async (dir) => {
+  const fake = fakeRun({ exists: false })
+  await ensureJobCheckout('PerformYard/Logan', configFor(dir), { run: fake.run })
+  assert.ok(!fake.calls.some((call) => call.cmd === 'npm' || call.args.includes('hash-object')))
+  assert.equal(fake.calls.find((call) => call.args.includes('clone')).timeout, 10 * 60_000)
+}))
+
 test('runs npm ci and records the lock sha when it changed', () => withDir(async (dir) => {
   writeSha(dir, 'old')
   const fake = fakeRun({ lockSha: 'lock2' })
-  await ensureJobCheckout('PerformYard/Logan', configFor(dir), { run: fake.run })
+  await installIfLockChanged(dir, { run: fake.run })
   const install = fake.calls.find((call) => call.cmd === 'npm')
   assert.deepEqual(install.args, ['ci'])
   assert.equal(install.cwd, dir)
@@ -83,7 +91,7 @@ test('runs npm ci and records the lock sha when it changed', () => withDir(async
 test('skips npm ci when the lock sha is unchanged', () => withDir(async (dir) => {
   writeSha(dir, 'lock1')
   const fake = fakeRun({ lockSha: 'lock1' })
-  await ensureJobCheckout('PerformYard/Logan', configFor(dir), { run: fake.run })
+  await installIfLockChanged(dir, { run: fake.run })
   assert.ok(!fake.calls.some((call) => call.cmd === 'npm'))
 }))
 
@@ -94,7 +102,7 @@ test('a failed npm ci throws and leaves the old sha', () => withDir(async (dir) 
     if (args.includes('hash-object')) return { code: 0, stdout: 'new\n', stderr: '' }
     return { code: 0, stdout: '', stderr: '' }
   }
-  await assert.rejects(ensureJobCheckout('PerformYard/Logan', configFor(dir), { run }), /npm ERR! network/)
+  await assert.rejects(installIfLockChanged(dir, { run }), /npm ERR! network/)
   assert.equal(readFileSync(shaFile(dir), 'utf8').trim(), 'old')
 }))
 
@@ -105,11 +113,59 @@ test('reset aborts the merge, then resets and cleans, ignoring a failed abort', 
     return { code: args.includes('--abort') ? 128 : 0, stdout: '', stderr: '' }
   }
   await resetJobCheckout('/auto/PY', { run })
-  assert.deepEqual(calls.map((call) => call.line), ['git merge --abort', 'git reset --hard', 'git clean -fd'])
+  assert.deepEqual(calls.map((call) => call.line), ['git rev-parse --absolute-git-dir', 'git merge --abort', 'git reset --hard', 'git clean -fd'])
   assert.ok(calls.every((call) => call.cwd === '/auto/PY'))
 })
 
 test('a failed reset throws', async () => {
   const run = async (cmd, args) => ({ code: args.includes('reset') ? 1 : 0, stdout: '', stderr: 'index.lock exists' })
   await assert.rejects(resetJobCheckout('/auto/PY', { run }), /index.lock exists/)
+})
+
+test('a checkout’s own lockfile and install command are used', () => withDir(async (dir) => {
+  writeSha(dir, 'old')
+  const fake = fakeRun({ lockSha: 'bun2' })
+  await installIfLockChanged(dir, { run: fake.run, lockfile: 'bun.lock', install: ['bun', 'install', '--frozen-lockfile'] })
+  assert.ok(fake.calls.some((call) => call.args.join(' ') === 'hash-object bun.lock'))
+  const install = fake.calls.find((call) => call.cmd === 'bun')
+  assert.deepEqual(install.args, ['install', '--frozen-lockfile'])
+  assert.ok(!fake.calls.some((call) => call.cmd === 'npm'))
+}))
+
+test('a checkout with no lockfile skips the install', () => withDir(async (dir) => {
+  const run = async (cmd, args) => (args.includes('hash-object')
+    ? { code: 128, stdout: '', stderr: 'fatal: could not open package-lock.json' }
+    : { code: 0, stdout: '', stderr: '' })
+  assert.equal(await installIfLockChanged(dir, { run }), false)
+}))
+
+test('reset removes a stale index.lock before resetting', () => withDir(async (dir) => {
+  writeFileSync(join(dir, 'index.lock'), '')
+  const run = async (cmd, args) => (args.includes('--absolute-git-dir')
+    ? { code: 0, stdout: `${dir}\n`, stderr: '' }
+    : { code: 0, stdout: '', stderr: '' })
+  await resetJobCheckout('/auto/PY', { run })
+  assert.equal(existsSync(join(dir, 'index.lock')), false)
+}))
+
+test('work on one checkout runs one at a time', async () => {
+  const order = []
+  let release
+  const first = withCheckoutLock('/auto/PY', async () => {
+    order.push('first start')
+    await new Promise((done) => { release = done })
+    order.push('first end')
+  })
+  const second = withCheckoutLock('/auto/PY', async () => { order.push('second') })
+  const other = withCheckoutLock('/auto/Logan', async () => { order.push('other dir') })
+  await other
+  await new Promise((done) => setImmediate(done))
+  release()
+  await Promise.all([first, second])
+  assert.deepEqual(order, ['first start', 'other dir', 'first end', 'second'])
+})
+
+test('a failed holder still releases the checkout', async () => {
+  await assert.rejects(withCheckoutLock('/auto/X', async () => { throw new Error('boom') }), /boom/)
+  assert.equal(await withCheckoutLock('/auto/X', async () => 'ran'), 'ran')
 })

@@ -13,7 +13,7 @@ import { appendSnapshotIfNew, snapshotRecord, hasSnapshotFor, localDate } from '
 import { existsSync } from 'node:fs'
 import { openStore } from './store/db.js'
 import { createNotifier } from './notify/index.js'
-import { createJobs, SCHEDULES } from './jobs/index.js'
+import { createJobGate, createJobs, SCHEDULES } from './jobs/index.js'
 import { createScheduler, recoverInterrupted } from './jobs/scheduler.js'
 import { resetJobCheckout } from './jobs/checkout.js'
 import { run } from './util/run.js'
@@ -111,19 +111,27 @@ async function resetCheckouts() {
   }
 }
 
-let store = null
-let jobs = null
-try {
-  store = openStore(config.automations.dbPath)
-  const interrupted = await recoverInterrupted(store, { resetCheckouts })
-  if (interrupted) console.warn(`marked ${interrupted} interrupted run(s) failed`)
-  jobs = createJobs({ config, store, notifier: createNotifier(config), getBoard: board, run, now: () => new Date(), dry })
-} catch (error) {
-  console.warn(`automations are off: ${error.message}`)
+const jobGate = createJobGate(Object.keys(SCHEDULES))
+
+async function startAutomations() {
+  try {
+    const store = openStore(config.automations.dbPath)
+    const interrupted = await recoverInterrupted(store, { resetCheckouts })
+    if (interrupted) console.warn(`marked ${interrupted} interrupted run(s) failed`)
+    const jobs = createJobs({ config, store, notifier: createNotifier(config), getBoard: board, run, now: () => new Date(), dry })
+    jobGate.open(jobs)
+    createScheduler({
+      jobs: jobs.names.map((name) => ({ name, ...SCHEDULES[name], start: (trigger) => jobs.startJob(name, trigger) })),
+      store,
+    })
+  } catch (error) {
+    jobGate.fail(error.message)
+    console.warn(`automations are off: ${error.message}`)
+  }
 }
 
 export const routes = new Map()
-registerRoutes(routes, { getBoard: () => board(), config, deps: { dry }, jobs })
+registerRoutes(routes, { getBoard: () => board(), config, deps: { dry }, jobs: jobGate })
 
 const server = createServer(async (req, res) => {
   try {
@@ -189,10 +197,5 @@ server.listen(config.port, '127.0.0.1', () => {
   console.log(`work-dash serving on ${url}`)
   setTimeout(ensureTodaySnapshot, SNAPSHOT_FIRST_CHECK_MS).unref()
   setInterval(ensureTodaySnapshot, SNAPSHOT_CHECK_MS).unref()
-  if (jobs) {
-    createScheduler({
-      jobs: jobs.names.map((name) => ({ name, ...SCHEDULES[name], start: (trigger) => jobs.startJob(name, trigger) })),
-      store,
-    })
-  }
+  startAutomations()
 })

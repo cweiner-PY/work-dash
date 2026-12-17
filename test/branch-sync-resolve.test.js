@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveConflict } from '../jobs/branch-sync/resolve.js'
+import { withCheckoutLock } from '../jobs/checkout.js'
 import { openStore } from '../store/db.js'
 
 const REPO = 'PerformYard/PerformYard'
@@ -13,10 +14,12 @@ function fakeRun(replies = {}) {
   const calls = []
   const run = async (cmd, args, options = {}) => {
     const line = [cmd, ...args].join(' ')
-    calls.push({ line, cwd: options.cwd })
+    calls.push({ line, cwd: options.cwd, timeout: options.timeout })
     for (const [pattern, reply] of Object.entries(replies)) {
       if (line.includes(pattern)) return { code: 0, stdout: '', stderr: '', ...reply }
     }
+    if (line.includes('--verify MERGE_HEAD')) return { code: 1, stdout: '', stderr: '' }
+    if (line.includes('rev-parse origin/py-1')) return { code: 0, stdout: 'sha1\n', stderr: '' }
     if (line.includes('rev-parse origin/master')) return { code: 0, stdout: 'base9\n', stderr: '' }
     if (line.includes('rev-parse HEAD')) return { code: 0, stdout: 'new1\n', stderr: '' }
     if (line.includes('hash-object')) return { code: 0, stdout: 'lock\n', stderr: '' }
@@ -70,6 +73,8 @@ test('a leftover MERGE_HEAD is reset before checkout', async () => {
   assert.ok(fake.index('git reset --hard') < checkout)
   assert.ok(fake.index('git clean -fd') < checkout)
   assert.ok(fake.index('git fetch origin') < checkout)
+  assert.ok(fake.index('git reset --hard') < fake.index('hash-object'))
+  assert.equal(fake.calls[fake.index('git fetch origin')].timeout, 5 * 60_000)
 })
 
 test('a clean local merge pushes without spawning Claude', async () => {
@@ -175,4 +180,59 @@ test('dry run spawns nothing and pushes nothing', async () => {
   assert.ok(!fake.calls.some((call) => call.line.includes('git push')))
   assert.equal(result.dry, true)
   assert.ok(events.some((event) => event.kind === 'would_run'))
+})
+
+const resolvedSkill = async () => ({ code: 0, result: { outcome: 'conflict_resolved', files: [{ path: 'a.ts', how: 'kept both' }] } })
+
+test('a success report with the merge still open is failed, not pushed', async () => {
+  const { result, fake } = await resolve({ replies: { ...conflicted, '--verify MERGE_HEAD': { code: 0, stdout: 'abc\n' } }, skill: resolvedSkill })
+  assert.equal(result.outcome, 'failed')
+  assert.match(result.reason, /merge left unfinished/)
+  assert.ok(!fake.calls.some((call) => call.line.includes('git push')))
+})
+
+test('a success report with no new commit is failed, not pushed', async () => {
+  const { result, fake } = await resolve({ replies: { ...conflicted, 'rev-parse HEAD': { stdout: 'sha1\n' } }, skill: resolvedSkill })
+  assert.equal(result.outcome, 'failed')
+  assert.match(result.reason, /no merge commit/)
+  assert.ok(!fake.calls.some((call) => call.line.includes('git push')))
+})
+
+test('a commit missing either side is failed, not pushed', async () => {
+  const { result, fake } = await resolve({
+    replies: { ...conflicted, 'merge-base --is-ancestor origin/master HEAD': { code: 1 } }, skill: resolvedSkill,
+  })
+  assert.equal(result.outcome, 'failed')
+  assert.match(result.reason, /missing origin\/master/)
+  assert.ok(!fake.calls.some((call) => call.line.includes('git push')))
+})
+
+test('a resolve holds the job checkout until it is done', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'resolve-lock-'))
+  const dir = join(root, 'PY')
+  const store = openStore(':memory:')
+  const runId = store.startRun({ automation: 'branch-sync', trigger: 'manual' })
+  const config = { automations: { logsDir: join(root, 'logs'), checkouts: { [REPO]: { kind: 'clone', dir } } } }
+  let release
+  let entered
+  const inSkill = new Promise((done) => { entered = done })
+  const order = []
+  const runSkill = async () => {
+    entered()
+    await new Promise((done) => { release = done })
+    order.push('resolve done')
+    return resolvedSkill()
+  }
+  try {
+    const running = resolveConflict(target, { config, store, runId, run: fakeRun(conflicted).run, runSkill })
+    await inSkill
+    const next = withCheckoutLock(dir, async () => { order.push('next holder') })
+    await new Promise((done) => setImmediate(done))
+    assert.deepEqual(order, [])
+    release()
+    await Promise.all([running, next])
+    assert.deepEqual(order, ['resolve done', 'next holder'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

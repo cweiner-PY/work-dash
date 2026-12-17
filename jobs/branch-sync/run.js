@@ -30,13 +30,18 @@ async function resolve(target, context) {
   return { outcome, headAfter, detail: Object.keys(rest).length ? rest : null }
 }
 
-async function update(target, { store, runId, itemId, run, dry }) {
+async function update(target, context) {
+  const { store, runId, itemId, run, dry } = context
   const args = ['pr', 'update-branch', String(target.prNumber), '--repo', target.repo]
   if (dry) {
     store.addEvent(runId, itemId, 'would_run', { command: ['gh', ...args].join(' ') })
     return { outcome: 'updated', detail: { dry: true } }
   }
   const result = await run('gh', args)
+  if (result.code !== 0 && /conflict/i.test(`${result.stderr}\n${result.stdout}`)) {
+    store.addEvent(runId, itemId, 'update_conflicted')
+    return resolve({ ...target, conflicting: true }, context)
+  }
   if (result.code !== 0) return failed((result.stderr || result.stdout).trim().slice(0, 300))
   store.addEvent(runId, itemId, 'update_branch')
   store.addEvent(runId, itemId, 'pushed', { via: 'update-branch' })
@@ -64,16 +69,28 @@ async function decide(target, context) {
   return update(current, context)
 }
 
+async function slotChanged(target, run) {
+  const branch = await run('git', ['-C', target.slotDir, 'branch', '--show-current'])
+  const current = branch.stdout.trim()
+  if (branch.code !== 0 || current !== target.head) return `slot is on ${current || 'a detached HEAD'} now`
+  const status = await run('git', ['-C', target.slotDir, 'status', '--porcelain'])
+  if (status.code !== 0 || status.stdout.trim()) return 'slot has local changes now'
+  return null
+}
+
 async function syncSlot(target, result, { store, runId, itemId, run }) {
   if (!target.slotDir) return result
-  const pulled = await run('git', ['-C', target.slotDir, 'pull', '--ff-only'])
   const slot = basename(target.slotDir)
-  if (pulled.code === 0) {
-    store.addEvent(runId, itemId, 'slot_synced', { slot })
-    return result
+  const leftBehind = (error) => {
+    store.addEvent(runId, itemId, 'slot_left_behind', { slot, error })
+    return { ...result, detail: { ...result.detail, slotLeftBehind: true } }
   }
-  store.addEvent(runId, itemId, 'slot_left_behind', { slot, error: (pulled.stderr || pulled.stdout).trim().slice(0, 300) })
-  return { ...result, detail: { ...result.detail, slotLeftBehind: true } }
+  const changed = await slotChanged(target, run)
+  if (changed) return leftBehind(changed)
+  const pulled = await run('git', ['-C', target.slotDir, 'pull', '--ff-only'])
+  if (pulled.code !== 0) return leftBehind((pulled.stderr || pulled.stdout).trim().slice(0, 300))
+  store.addEvent(runId, itemId, 'slot_synced', { slot })
+  return result
 }
 
 async function handleTarget(target, context) {
