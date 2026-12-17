@@ -165,6 +165,10 @@ export function loadConfig({ local, shared } = {}) {
 
   const getSafeConfig = () => {
     const { jiraToken, toJSON, toSafeJSON, ...rest } = cfg
+    if (rest.slack) {
+      const { botToken, appToken, ...slack } = rest.slack
+      rest.slack = slack
+    }
     return rest
   }
 

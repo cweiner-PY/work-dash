@@ -97,6 +97,11 @@
     }
   ],
   "githubLogin": "RUN: work-dash whoami",
+  "slack": {
+    "botToken": "xoxb-FROM_YOUR_SLACK_APP",
+    "appToken": "xapp-FROM_YOUR_SLACK_APP",
+    "userId": "YOUR_SLACK_MEMBER_ID"
+  },
   "automations": {
     "dbPath": "~/.local/share/automations/automations.db",
     "logsDir": "~/.local/share/automations/logs"
