@@ -1,5 +1,6 @@
 import { basename } from 'node:path'
 import { run as defaultRun } from '../../util/run.js'
+import { watchCi as defaultWatchCi } from './ci-watch.js'
 import { checkInUse, gatherTargets } from './gather.js'
 import { formatSummary } from './report.js'
 import { resolveConflict as defaultResolveConflict } from './resolve.js'
@@ -12,7 +13,6 @@ const pad = (number) => String(number).padStart(2, '0')
 const clock = (date) => `${pad(date.getHours())}:${pad(date.getMinutes())}`
 const failed = (reason) => ({ outcome: 'failed', detail: { reason } })
 
-const noWatch = async () => {}
 
 function refind(board, target) {
   return gatherTargets(board).targets
@@ -110,7 +110,7 @@ function summarize(items) {
 
 export async function runBranchSync(
   { config, store, notifier, trigger, watching = new Set() },
-  { run = defaultRun, now = () => new Date(), getBoard, resolveConflict = defaultResolveConflict, watchCi = noWatch, dry = false },
+  { run = defaultRun, now = () => new Date(), getBoard, resolveConflict = defaultResolveConflict, watchCi = defaultWatchCi, dry = false },
 ) {
   const runId = store.startRun({ automation: 'branch-sync', trigger })
   try {
