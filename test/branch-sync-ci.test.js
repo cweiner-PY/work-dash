@@ -37,7 +37,7 @@ function fakeNotifier() {
   return { posts, post: async (message) => { posts.push(message); return { via: 'slack', channel: 'D1', ts: `2.${posts.length}` } }, update: async () => ({ ok: true }) }
 }
 
-async function watch(pollReplies, { outcome = 'updated', files, skill, extra } = {}) {
+async function watch(pollReplies, { outcome = 'updated', files, skill, extra, humanGateChecks } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'ci-watch-'))
   let clock = Date.parse('2026-12-17T16:00:00.000Z')
   const now = () => new Date(clock)
@@ -46,7 +46,7 @@ async function watch(pollReplies, { outcome = 'updated', files, skill, extra } =
   const runId = store.startRun({ automation: 'branch-sync', trigger: 'manual' })
   store.addSlackMessage({ runId, channel: 'D1', ts: '1.0', kind: 'run-summary' })
   const itemId = store.addItem(runId, { repo: REPO, branch: 'py-1', headBefore: 'sha1', outcome })
-  const config = { automations: { logsDir: join(root, 'logs'), checkouts: { [REPO]: { kind: 'clone', dir: join(root, 'PY') } } } }
+  const config = { humanGateChecks, automations: { logsDir: join(root, 'logs'), checkouts: { [REPO]: { kind: 'clone', dir: join(root, 'PY') } } } }
   const fake = fakeRun(pollReplies, extra)
   const notifier = fakeNotifier()
   const skillCalls = []
@@ -197,4 +197,14 @@ test('several PRs are watched side by side', async () => {
   ], { store, notifier, runId, run, now: () => new Date(clock), sleep: async (ms) => { clock += ms }, config: {} })
   assert.deepEqual(notifier.posts.map((post) => post.text).sort(), ['✅ #1 CI passed', '⚠️ #2 `lint` failed · not from this update, reported only'].sort())
   assert.equal(notifier.posts[0].threadTs, undefined)
+})
+
+test('a failing human-gate check is ignored and the rest of CI decides', async () => {
+  const { notifier, events, skillCalls } = await watch([
+    [check('QA Code Review', 'fail'), check('test-web', 'pending')],
+    [check('QA Code Review', 'fail'), check('test-web', 'pass')],
+  ], { outcome: 'conflict_resolved', files: [{ file: 'a.ts' }], humanGateChecks: ['QA Code Review'] })
+  assert.deepEqual(notifier.posts, [{ text: '✅ #7701 CI passed', threadTs: '1.0' }])
+  assert.deepEqual(kinds(events), ['ci_watch_started', 'ci_passed'])
+  assert.equal(skillCalls.length, 0)
 })

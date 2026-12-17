@@ -13,12 +13,12 @@ const FIX_TIMEOUT = 20 * 60_000
 
 const output = (result) => (result.stderr || result.stdout || `exit ${result.code}`).trim().slice(0, 300)
 
-async function readChecks(target, run) {
+async function readChecks(target, run, ignored) {
   const result = await run('gh', [
     'pr', 'checks', String(target.prNumber), '--repo', target.repo, '--json', 'name,state,bucket,link,workflow',
   ])
   try {
-    return JSON.parse(result.stdout).filter((entry) => !ROLLUP_CHECKS.has(entry.name))
+    return JSON.parse(result.stdout).filter((entry) => !ROLLUP_CHECKS.has(entry.name) && !ignored.has(entry.name))
   } catch {
     return /no checks reported/i.test(`${result.stderr}\n${result.stdout}`) ? [] : null
   }
@@ -65,7 +65,8 @@ async function tryFix(target, failed, files, context) {
 }
 
 async function watchOne({ target, itemId, outcome, files = [] }, context) {
-  const { store, notifier, runId, run, now, sleep } = context
+  const { store, notifier, runId, run, now, sleep, config } = context
+  const humanGates = new Set(config?.humanGateChecks ?? [])
   const event = (kind, payload) => store.addEvent(runId, itemId, kind, payload)
   const reply = async (payload) => {
     const message = formatCiReply({ prNumber: target.prNumber, ...payload })
@@ -87,7 +88,7 @@ async function watchOne({ target, itemId, outcome, files = [] }, context) {
   let attempted = false
   for (;;) {
     await sleep(POLL_MS)
-    const checks = await readChecks(target, run)
+    const checks = await readChecks(target, run, humanGates)
     if (checks && firstPoll && checks.length === 0) return finish('ci_none')
     firstPoll = false
     const failed = checks?.find((entry) => entry.bucket === 'fail')
