@@ -266,6 +266,42 @@ up when you return if the board is stale. A collection takes ~3.5s: one GraphQL
 call for every PR in every repo, then required checks and base comparisons
 concurrently.
 
+## Automations
+
+The server also runs jobs on a schedule and reports to you in a Slack DM (or a
+macOS notification when no Slack bot is set up).
+
+**Branch sync** keeps your open PRs current with their bases at 08:00, 11:00,
+14:00 and 17:00 on weekdays:
+
+- A PR that is only behind is updated with `gh pr update-branch`.
+- A PR with conflicts is merged in a job checkout (`~/Work/.auto/PY` or
+  `~/Work/.auto/Logan`, never your own slots) by `claude -p` running
+  `/resolve-conflicts --unattended`. Anything it should not decide alone is
+  aborted and reported as "needs you". It pushes with a plain push, never force.
+- CI on every pushed PR is watched for up to an hour. A failure on a PR whose
+  conflicts it resolved gets one `/ci-fix --unattended` attempt; anything else is
+  reported.
+- A branch checked out in one of your slots with local changes or unpushed
+  commits is skipped. A clean, level slot is fast-forwarded after its branch moves.
+
+A missed slot (the Mac was asleep) runs once on wake unless the next slot is
+under an hour away. One run at a time; a slot that fires during a run is
+recorded as skipped.
+
+```bash
+./bin/work-dash run branch-sync      # run it now on the running server
+WORK_DASH_DRY=1 ./bin/work-dash      # every job logs what it would do, changes nothing remote
+./bin/work-dash agent install        # start at login and restart if it stops (launchd)
+./bin/work-dash agent status
+./bin/work-dash agent uninstall
+```
+
+Runs, per-PR outcomes and events go in a SQLite database at
+`~/.local/share/automations/automations.db`; Claude transcripts and the
+LaunchAgent's `server.log` go in `~/.local/share/automations/logs/`. Both paths
+can be changed under `automations` in `config.json`.
+
 ## Safety guarantees
 
 - `collect/slots.js` is read-only. The only git it runs against your checkouts

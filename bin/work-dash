@@ -10,6 +10,8 @@ const USAGE = `work-dash — a local dashboard for Jira tickets, PRs and checkou
   work-dash doctor     check every precondition and say how to fix what fails
   work-dash whoami     look up your Jira accountId and GitHub login for config.json
   work-dash run <job>  start a job now on the running server
+  work-dash agent install|uninstall|status
+                       keep work-dash running at login with launchd
   work-dash help       this message
 
 First-time setup: see SETUP.md (written to be followed by a person or an agent).
@@ -19,6 +21,8 @@ if (cmd === 'doctor') {
   await (await import('../cli/doctor.js')).main()
 } else if (cmd === 'whoami') {
   await (await import('../cli/whoami.js')).main()
+} else if (cmd === 'agent') {
+  await (await import('../cli/agent.js')).main(arg)
 } else if (cmd === 'run') {
   await (await import('../cli/run-job.js')).main(arg)
 } else if (cmd === 'help' || cmd === '--help' || cmd === '-h') {

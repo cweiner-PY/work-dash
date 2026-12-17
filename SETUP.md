@@ -192,6 +192,60 @@ Optional, to run it from anywhere:
 ln -s "$PWD/bin/work-dash" ~/.local/bin/work-dash
 ```
 
+## 9. Automations (optional)
+
+Branch sync runs inside the server, so it needs the server running all day and a
+place to report.
+
+### The Slack bot — HUMAN REQUIRED
+
+Without it, reports arrive as macOS notifications. The app is set up for two-way
+use now so replying in Slack later needs no app changes or reinstall; today only
+the bot token is used.
+
+1. <https://api.slack.com/apps> → **Create New App** → From scratch, name it
+   `work-dash`, pick the workspace.
+2. **OAuth & Permissions** → Bot Token Scopes: `chat:write`, `im:write`, `im:history`.
+3. **Socket Mode** → on. Create the app-level token it asks for with the
+   `connections:write` scope and copy it (`xapp-…`).
+4. **Interactivity & Shortcuts** → on (Socket Mode needs no request URL).
+5. **Event Subscriptions** → on → Subscribe to bot events: `message.im`.
+6. **App Home** → Messages Tab on.
+7. **Install to Workspace**, then copy the Bot User OAuth Token (`xoxb-…`).
+8. Your member id: in Slack, your profile → ⋯ → Copy member ID.
+9. In `config.json`:
+
+```json
+"slack": { "botToken": "xoxb-…", "appToken": "xapp-…", "userId": "U…" }
+```
+
+`appToken` is unread until the Slack listener exists. Both tokens are stripped
+from `GET /api/config`.
+
+### Keep it running
+
+```bash
+./bin/work-dash agent install
+```
+
+This writes `~/Library/LaunchAgents/com.work-dash.server.plist` and loads it:
+work-dash starts at login and restarts if it stops. launchd does not read your
+shell profile, so the plist carries a `PATH` built from where `node`, `git`, `gh`
+and `claude` live in the shell you install from. Run it again after moving any of
+them. Stop any `./bin/work-dash` you started by hand first; both want the port.
+
+### Verify
+
+```bash
+./bin/work-dash doctor
+./bin/work-dash run branch-sync
+```
+
+`doctor` adds the LaunchAgent, the database, the Slack token, the job checkouts
+and the agent's `PATH`. A missing job checkout is created on the first conflict,
+or create it with the command doctor prints. A first `run` with
+`WORK_DASH_DRY=1` set on the server shows what it would do without pushing.
+
 ---
 
 ## Hooking in your own skills

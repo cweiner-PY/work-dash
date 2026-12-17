@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveDocsDir, loadConfig, ConfigError, SHARED_PATH } from '../config.js'
-import { nodeVersionOk, report, isPlaceholder, teamChecks } from '../cli/doctor.js'
+import { nodeVersionOk, report, isPlaceholder, teamChecks, automationChecks } from '../cli/doctor.js'
 import { missingForWhoami, jiraIdentity, githubIdentity } from '../cli/whoami.js'
 
 const base = {
@@ -196,4 +196,109 @@ test('teamChecks reports an invalid team block with its problem', async () => {
 
 test('teamChecks is empty when no team is configured', async () => {
   assert.deepEqual(await teamChecks(undefined, { isDirFn: async () => true }), [])
+})
+
+// --- automations ----------------------------------------------------------------------
+
+const autoConfig = {
+  slack: {},
+  automations: {
+    dbPath: ':memory:',
+    checkouts: {
+      'PerformYard/PerformYard': { kind: 'worktree', base: '/w/PerformYard', dir: '/w/.auto/PY' },
+      'PerformYard/Logan': { kind: 'clone', dir: '/w/.auto/Logan' },
+    },
+  },
+}
+
+const goodRun = async (cmd, args) => {
+  if (cmd === 'git') {
+    const dir = args[1]
+    return { code: 0, stdout: dir.endsWith('Logan') ? 'git@github.com:PerformYard/Logan.git\n' : 'git@github.com:PerformYard/PerformYard.git\n', stderr: '' }
+  }
+  if (cmd === 'launchctl') return { code: 0, stdout: 'state = running\n', stderr: '' }
+  if (cmd === 'which') return { code: 0, stdout: `/opt/homebrew/bin/${args[0]}\n`, stderr: '' }
+  return { code: 0, stdout: '', stderr: '' }
+}
+
+const autoDeps = (overrides = {}) => ({
+  runFn: goodRun,
+  isDirFn: async () => true,
+  agentPath: '/opt/homebrew/bin:/usr/bin:/bin',
+  isFileFn: (path) => path.startsWith('/opt/homebrew/bin/'),
+  fetchFn: async () => { throw new Error('no network in tests') },
+  uid: 501,
+  ...overrides,
+})
+
+const named = (results, pattern) => results.find((result) => pattern.test(result.name))
+
+test('automation checks pass on a healthy setup', async () => {
+  const results = await automationChecks(autoConfig, autoDeps())
+  assert.deepEqual(results.filter((result) => !result.ok).map((result) => result.name), [])
+})
+
+test('missing job checkout fails with the create command', async () => {
+  const results = await automationChecks(autoConfig, autoDeps({ isDirFn: async (dir) => !dir.includes('.auto') }))
+  const py = named(results, /PerformYard\/PerformYard/)
+  assert.equal(py.ok, false)
+  assert.match(py.detail, /git -C \/w\/PerformYard worktree add \/w\/\.auto\/PY --detach/)
+  const logan = named(results, /PerformYard\/Logan/)
+  assert.equal(logan.ok, false)
+  assert.match(logan.detail, /git clone https:\/\/github\.com\/PerformYard\/Logan\.git \/w\/\.auto\/Logan/)
+})
+
+test('a job checkout of the wrong repo fails', async () => {
+  const run = async (cmd, args) => (cmd === 'git' ? { code: 0, stdout: 'git@github.com:Other/Thing.git\n', stderr: '' } : goodRun(cmd, args))
+  const results = await automationChecks(autoConfig, autoDeps({ runFn: run }))
+  assert.match(named(results, /PerformYard\/Logan/).detail, /origin is git@github.com:Other\/Thing.git/)
+})
+
+test('no slack token is a note, not a failure', async () => {
+  const results = await automationChecks(autoConfig, autoDeps())
+  const slack = named(results, /Slack/)
+  assert.equal(slack.ok, true)
+  assert.equal(slack.warn, true)
+  assert.match(slack.detail, /macOS notifications/)
+})
+
+test('a rejected slack token fails with Slack’s error', async () => {
+  const fetchFn = async () => ({ json: async () => ({ ok: false, error: 'invalid_auth' }) })
+  const config = { ...autoConfig, slack: { botToken: 'xoxb-1', userId: 'U1' } }
+  const slack = named(await automationChecks(config, autoDeps({ fetchFn })), /Slack/)
+  assert.equal(slack.ok, false)
+  assert.match(slack.detail, /invalid_auth/)
+})
+
+test('an accepted slack token passes', async () => {
+  const fetchFn = async () => ({ json: async () => ({ ok: true, user: 'work-dash' }) })
+  const config = { ...autoConfig, slack: { botToken: 'xoxb-1', userId: 'U1' } }
+  assert.equal(named(await automationChecks(config, autoDeps({ fetchFn })), /Slack/).ok, true)
+})
+
+test('claude missing from the agent PATH fails naming the directory to add', async () => {
+  const run = async (cmd, args) => (cmd === 'which' && args[0] === 'claude'
+    ? { code: 0, stdout: '/Users/me/.local/bin/claude\n', stderr: '' }
+    : goodRun(cmd, args))
+  const isFileFn = (path) => path.startsWith('/opt/homebrew/bin/') && !path.endsWith('/claude')
+  const results = await automationChecks(autoConfig, autoDeps({ runFn: run, isFileFn }))
+  const claude = named(results, /claude/)
+  assert.equal(claude.ok, false)
+  assert.match(claude.detail, /\/Users\/me\/\.local\/bin/)
+  assert.match(claude.detail, /work-dash agent install/)
+})
+
+test('an agent that is not loaded is a note with the install command', async () => {
+  const run = async (cmd, args) => (cmd === 'launchctl' ? { code: 113, stdout: '', stderr: 'Could not find service' } : goodRun(cmd, args))
+  const agent = named(await automationChecks(autoConfig, autoDeps({ runFn: run })), /LaunchAgent/)
+  assert.equal(agent.ok, true)
+  assert.equal(agent.warn, true)
+  assert.match(agent.detail, /work-dash agent install/)
+})
+
+test('a database that cannot be opened fails with the path', async () => {
+  const config = { ...autoConfig, automations: { ...autoConfig.automations, dbPath: '/dev/null/nope/automations.db' } }
+  const db = named(await automationChecks(config, autoDeps()), /database/)
+  assert.equal(db.ok, false)
+  assert.match(db.detail, /\/dev\/null\/nope/)
 })

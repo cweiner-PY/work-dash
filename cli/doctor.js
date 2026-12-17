@@ -13,6 +13,10 @@ import { evalPredicate } from '../util/predicate.js'
 import { checkoutMode, repoRootFor, worktreeRoot } from '../actions/worktree.js'
 import { jiraIdentity, githubIdentity } from './whoami.js'
 import { uiBuildStatus, buildUi } from './build-ui.js'
+import { existsSync } from 'node:fs'
+import { openStore } from '../store/db.js'
+import { slackApi } from '../notify/slack.js'
+import { LABEL, AGENT_TOOLS, pathEnvFor, readAgentPath, whichTool } from './agent.js'
 
 const ROOT = join(import.meta.dirname, '..')
 
@@ -84,6 +88,96 @@ export async function teamChecks(team, { isDirFn = isDir } = {}) {
     check(`team snapshot folder ${snapshotDir}`, snapshotReady,
       snapshotReady ? null : 'neither the folder nor its parent exists — create it or fix team.snapshotFile'),
   ]
+}
+
+const JOB_TOOLS = ['claude', 'gh', 'git']
+
+function createCommand(repo, checkout) {
+  return checkout.kind === 'worktree'
+    ? `git -C ${checkout.base} worktree add ${checkout.dir} --detach`
+    : `git clone https://github.com/${repo}.git ${checkout.dir}`
+}
+
+async function jobCheckoutCheck(repo, checkout, { runFn, isDirFn }) {
+  const name = `job checkout ${repo} ${checkout.dir}`
+  if (!await isDirFn(checkout.dir)) {
+    return check(name, false, `does not exist — branch sync creates it on its first conflict, or create it now:\n  ${createCommand(repo, checkout)}`)
+  }
+  const remote = await runFn('git', ['-C', checkout.dir, 'remote', 'get-url', 'origin'])
+  const url = remote.stdout.trim()
+  const matches = remote.code === 0 && url.toLowerCase().includes(repo.toLowerCase())
+  return check(name, matches,
+    remote.code !== 0 ? `not a git repo (${remote.stderr.trim() || `exit ${remote.code}`})`
+      : matches ? null : `origin is ${url}, expected a clone of ${repo}`)
+}
+
+function databaseCheck(dbPath) {
+  try {
+    const store = openStore(dbPath)
+    try {
+      store.db.exec('BEGIN IMMEDIATE')
+      store.db.exec('ROLLBACK')
+    } finally {
+      store.close()
+    }
+    return check(`automations database ${dbPath}`, true)
+  } catch (error) {
+    return check(`automations database ${dbPath}`, false, `${error.message}\nFix the folder's permissions, or set automations.dbPath in config.json`)
+  }
+}
+
+async function slackCheck(slack, { fetchFn }) {
+  if (!slack?.botToken) {
+    return { name: 'Slack bot token', ok: true, warn: true,
+      detail: 'no slack.botToken in config.json — job reports fall back to macOS notifications. See SETUP.md to create the Slack app.' }
+  }
+  try {
+    const json = await slackApi('auth.test', {}, { token: slack.botToken, fetch: fetchFn })
+    return check('Slack bot token', true, json.user ? `signed in as ${json.user}` : null)
+  } catch (error) {
+    return check('Slack bot token', false, `auth.test said ${error.message} — reinstall the Slack app and copy its Bot User OAuth Token`)
+  }
+}
+
+async function agentCheck({ runFn, uid }) {
+  const printed = await runFn('launchctl', ['print', `gui/${uid}/${LABEL}`])
+  if (printed.code === 0) return check('LaunchAgent loaded', true)
+  return { name: 'LaunchAgent loaded', ok: true, warn: true,
+    detail: 'not installed — scheduled jobs run only while work-dash happens to be running.\nRun: work-dash agent install' }
+}
+
+async function toolChecks({ runFn, agentPath, isFileFn }) {
+  let path = agentPath
+  if (!path) {
+    const found = []
+    for (const tool of AGENT_TOOLS) {
+      const toolPath = await whichTool(tool, { run: runFn })
+      if (toolPath) found.push(toolPath)
+    }
+    path = pathEnvFor(found)
+  }
+  const dirs = path.split(':').filter(Boolean)
+  const out = []
+  for (const tool of JOB_TOOLS) {
+    const ok = dirs.some((dir) => isFileFn(join(dir, tool)))
+    if (ok) { out.push(check(`${tool} on the agent's PATH`, true)); continue }
+    const shellPath = await whichTool(tool, { run: runFn })
+    out.push(check(`${tool} on the agent's PATH`, false, shellPath
+      ? `not in ${path}\nAdd ${dirname(shellPath)}: run work-dash agent install again from this shell`
+      : `${tool} is not installed or not on this shell's PATH either — install it, then run work-dash agent install`))
+  }
+  return out
+}
+
+export async function automationChecks(config, {
+  runFn = run, isDirFn = isDir, isFileFn = existsSync, fetchFn = fetch, agentPath = readAgentPath(), uid = process.getuid(),
+} = {}) {
+  const out = [await agentCheck({ runFn, uid }), databaseCheck(config.automations.dbPath), await slackCheck(config.slack, { fetchFn })]
+  for (const [repo, checkout] of Object.entries(config.automations.checkouts ?? {})) {
+    out.push(await jobCheckoutCheck(repo, checkout, { runFn, isDirFn }))
+  }
+  out.push(...await toolChecks({ runFn, agentPath, isFileFn }))
+  return out
 }
 
 export async function checks({ runFn = run } = {}) {
@@ -276,12 +370,14 @@ export async function checks({ runFn = run } = {}) {
   }
 
   // Last: prove the real loader agrees with all of the above.
+  let loaded = null
   try {
-    loadConfig()
+    loaded = loadConfig()
     out.push(check('loadConfig() succeeds', true))
   } catch (e) {
     out.push(check('loadConfig() succeeds', false, e instanceof ConfigError ? e.message : String(e)))
   }
+  if (loaded) out.push(...await automationChecks(loaded, { runFn }))
 
   return out
 }
