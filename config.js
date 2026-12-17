@@ -43,7 +43,13 @@ const DEFAULTS = {
     completedValues: ['Design Review', 'QA Testing'],
     fromStatus: 'Ready To Test',
   },
+  automations: {
+    dbPath: '~/.local/share/automations/automations.db',
+    logsDir: '~/.local/share/automations/logs',
+  },
 }
+
+const expandHome = (path) => (path.startsWith('~/') ? join(homedir(), path.slice(2)) : path)
 
 // A generically-named optional file for anyone who keeps one cross-tool config. This used
 // to be REQUIRED, at ~/.claude/coltw.config.json — a path named after one person's
@@ -149,7 +155,13 @@ export function loadConfig({ local, shared } = {}) {
     }
   }
 
-  const cfg = { ...DEFAULTS, ...localCfg, docsDir }
+  const automations = { ...DEFAULTS.automations, ...localCfg.automations }
+  const cfg = {
+    ...DEFAULTS,
+    ...localCfg,
+    docsDir,
+    automations: { dbPath: expandHome(automations.dbPath), logsDir: expandHome(automations.logsDir) },
+  }
 
   const getSafeConfig = () => {
     const { jiraToken, toJSON, toSafeJSON, ...rest } = cfg

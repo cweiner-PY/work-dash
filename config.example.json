@@ -97,6 +97,10 @@
     }
   ],
   "githubLogin": "RUN: work-dash whoami",
+  "automations": {
+    "dbPath": "~/.local/share/automations/automations.db",
+    "logsDir": "~/.local/share/automations/logs"
+  },
   "team": {
     "name": "Street Sharks",
     "boardId": 1,

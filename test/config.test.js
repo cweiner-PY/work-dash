@@ -1,5 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { loadConfig, ConfigError, validateTeam } from '../config.js'
 
 const SENTINEL = 'SUPER_SECRET_TOKEN_VALUE_9f3a'
@@ -108,4 +110,16 @@ test('no team block yields team null', () => {
 test('an invalid team block throws a ConfigError naming the problem', () => {
   assert.throws(() => loadConfig({ local: { ...base, team: { ...team, boardId: 'one' } }, shared: { docsDir: '/d' } }),
     (error) => error instanceof ConfigError && /boardId/.test(error.message))
+})
+
+test('automations paths default under ~/.local/share/automations, expanded', () => {
+  const loaded = loadConfig({ local: base, shared: { docsDir: '/d' } })
+  assert.equal(loaded.automations.dbPath, join(homedir(), '.local/share/automations/automations.db'))
+  assert.equal(loaded.automations.logsDir, join(homedir(), '.local/share/automations/logs'))
+})
+
+test('a partial automations block keeps the other default and expands ~', () => {
+  const loaded = loadConfig({ local: { ...base, automations: { dbPath: '~/x/a.db' } }, shared: { docsDir: '/d' } })
+  assert.equal(loaded.automations.dbPath, join(homedir(), 'x/a.db'))
+  assert.equal(loaded.automations.logsDir, join(homedir(), '.local/share/automations/logs'))
 })
