@@ -262,3 +262,46 @@ test('the real resolveConflict is the default for a conflicting PR', async () =>
   assert.equal(item.outcome, 'failed')
   assert.match(JSON.parse(item.detail).reason, /no job checkout configured for PerformYard\/PerformYard/)
 })
+
+test('the update phase ends after the summary and before the CI watch', async () => {
+  const store = openStore(':memory:', { now })
+  const order = []
+  const notifier = { post: async () => { order.push('summary'); return { via: 'slack', channel: 'D1', ts: '1.1' } } }
+  await runBranchSync(
+    { config: {}, store, notifier, trigger: 'manual', onUpdatesDone: () => order.push('updates done') },
+    { run: fakeRun().run, now, getBoard: async () => boardOf([{ pr: pr(1) }]), watchCi: async () => { order.push('watch') } },
+  )
+  assert.deepEqual(order, ['summary', 'updates done', 'watch'])
+})
+
+test('the update phase ends even when the run throws', async () => {
+  const store = openStore(':memory:', { now })
+  let ended = 0
+  await assert.rejects(runBranchSync(
+    { config: {}, store, notifier: fakeNotifier(), trigger: 'manual', onUpdatesDone: () => { ended++ } },
+    { run: fakeRun().run, now, getBoard: async () => { throw new Error('github down') }, watchCi: async () => {} },
+  ))
+  assert.equal(ended, 1)
+})
+
+test('watched PRs are in the watching set until their watch ends', async () => {
+  const store = openStore(':memory:', { now })
+  const watching = new Set()
+  let during = null
+  await runBranchSync(
+    { config: {}, store, notifier: fakeNotifier(), trigger: 'manual', watching },
+    { run: fakeRun().run, now, getBoard: async () => boardOf([{ pr: pr(1) }]), watchCi: async () => { during = [...watching] } },
+  )
+  assert.deepEqual(during, [`${REPO}#1`])
+  assert.deepEqual([...watching], [])
+})
+
+test('the watching set is cleared when the watch throws', async () => {
+  const store = openStore(':memory:', { now })
+  const watching = new Set()
+  await assert.rejects(runBranchSync(
+    { config: {}, store, notifier: fakeNotifier(), trigger: 'manual', watching },
+    { run: fakeRun().run, now, getBoard: async () => boardOf([{ pr: pr(1) }]), watchCi: async () => { throw new Error('watch died') } },
+  ))
+  assert.deepEqual([...watching], [])
+})

@@ -38,7 +38,7 @@ export function liveClaimedDirs(claims, now = Date.now()) {
   return live
 }
 
-export function registerRoutes(routes, { getBoard, config, deps = {} }) {
+export function registerRoutes(routes, { getBoard, config, deps = {}, jobs = null }) {
   // Scoped to this registerRoutes call (one per running server), not module-level — so
   // repeated test registrations never leak claims into each other.
   const claims = new Map()
@@ -217,4 +217,8 @@ export function registerRoutes(routes, { getBoard, config, deps = {} }) {
     const board = await getBoard()
     return { ok: true, slots: board.slots ?? [] }
   })
+
+  for (const name of jobs?.names ?? []) {
+    routes.set(`POST /api/jobs/${name}/run`, async () => jobs.startJob(name, 'manual'))
+  }
 }

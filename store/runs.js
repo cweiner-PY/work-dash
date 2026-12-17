@@ -43,7 +43,10 @@ export function runsArea({ db, insert, timestamp }) {
       )
     },
 
-    runningRuns(automation) {
+    runningRuns(automation = null) {
+      if (automation === null) {
+        return db.prepare("SELECT * FROM runs WHERE status = 'running' ORDER BY id").all().map(toRun)
+      }
       return db.prepare("SELECT * FROM runs WHERE automation = ? AND status = 'running' ORDER BY id")
         .all(automation).map(toRun)
     },

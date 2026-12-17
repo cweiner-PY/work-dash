@@ -10,6 +10,13 @@ import { isTrustedRequest } from './util/trusted-request.js'
 import { describePortError } from './util/port-error.js'
 import { buildTeam } from './team/build.js'
 import { appendSnapshotIfNew, snapshotRecord, hasSnapshotFor, localDate } from './team/snapshot.js'
+import { existsSync } from 'node:fs'
+import { openStore } from './store/db.js'
+import { createNotifier } from './notify/index.js'
+import { createJobs, SCHEDULES } from './jobs/index.js'
+import { createScheduler, recoverInterrupted } from './jobs/scheduler.js'
+import { resetJobCheckout } from './jobs/checkout.js'
+import { run } from './util/run.js'
 
 const DIST = join(import.meta.dirname, 'dist')
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
@@ -95,8 +102,28 @@ async function readBody(req) {
 
 // Action handlers are registered in Task 14; this map keeps server.js from
 // growing a branch per endpoint.
+const dry = process.env.WORK_DASH_DRY === '1'
+
+async function resetCheckouts() {
+  for (const { dir } of Object.values(config.automations.checkouts)) {
+    if (!existsSync(dir)) continue
+    await resetJobCheckout(dir, { run }).catch((error) => console.warn(`could not reset ${dir}: ${error.message}`))
+  }
+}
+
+let store = null
+let jobs = null
+try {
+  store = openStore(config.automations.dbPath)
+  const interrupted = await recoverInterrupted(store, { resetCheckouts })
+  if (interrupted) console.warn(`marked ${interrupted} interrupted run(s) failed`)
+  jobs = createJobs({ config, store, notifier: createNotifier(config), getBoard: board, run, now: () => new Date(), dry })
+} catch (error) {
+  console.warn(`automations are off: ${error.message}`)
+}
+
 export const routes = new Map()
-registerRoutes(routes, { getBoard: () => board(), config, deps: { dry: process.env.WORK_DASH_DRY === '1' } })
+registerRoutes(routes, { getBoard: () => board(), config, deps: { dry }, jobs })
 
 const server = createServer(async (req, res) => {
   try {
@@ -162,4 +189,10 @@ server.listen(config.port, '127.0.0.1', () => {
   console.log(`work-dash serving on ${url}`)
   setTimeout(ensureTodaySnapshot, SNAPSHOT_FIRST_CHECK_MS).unref()
   setInterval(ensureTodaySnapshot, SNAPSHOT_CHECK_MS).unref()
+  if (jobs) {
+    createScheduler({
+      jobs: jobs.names.map((name) => ({ name, ...SCHEDULES[name], start: (trigger) => jobs.startJob(name, trigger) })),
+      store,
+    })
+  }
 })

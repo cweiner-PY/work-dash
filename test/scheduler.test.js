@@ -1,0 +1,188 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createScheduler, dueTrigger, recoverInterrupted } from '../jobs/scheduler.js'
+import { createJobs } from '../jobs/index.js'
+import { openStore } from '../store/db.js'
+
+const HOURS = [8, 11, 14, 17]
+const DAYS = [1, 2, 3, 4, 5]
+const at = (text) => new Date(`${text}:00`)
+const ranAt = (text) => ({ started_at: at(text).toISOString() })
+const due = (now, lastRun = null) => dueTrigger({ now: at(now), lastRun, hours: HOURS, days: DAYS })
+
+test('08:00 Monday with no run is schedule', () => {
+  assert.equal(due('2026-12-14T08:00'), 'schedule')
+})
+
+test('Saturday 08:00 is null', () => {
+  assert.equal(due('2026-12-19T08:00'), null)
+})
+
+test('woke at 09:30, missed 08:00, next is 11:00 → catch-up', () => {
+  assert.equal(due('2026-12-14T09:30', ranAt('2026-12-11T17:00')), 'catch-up')
+})
+
+test('woke at 10:30, next slot under an hour away → null', () => {
+  assert.equal(due('2026-12-14T10:30', ranAt('2026-12-11T17:00')), null)
+})
+
+test('ran at 08:00, now 08:03 → null', () => {
+  assert.equal(due('2026-12-14T08:03', ranAt('2026-12-14T08:00')), null)
+})
+
+test('08:04 with the last run before the slot is still schedule', () => {
+  assert.equal(due('2026-12-14T08:04', ranAt('2026-12-11T17:00')), 'schedule')
+})
+
+test('before the first slot of the day with the next one under an hour away is null', () => {
+  assert.equal(due('2026-12-15T07:30', ranAt('2026-12-14T14:00')), null)
+})
+
+function schedulerWith({ store, now, start }) {
+  let ticker = null
+  const scheduler = createScheduler({
+    jobs: [{ name: 'branch-sync', hours: HOURS, days: DAYS, start }],
+    store,
+    now: () => now,
+    setInterval: (callback, ms) => { ticker = { callback, ms }; return 1 },
+  })
+  return { scheduler, ticker: () => ticker }
+}
+
+test('a due tick starts the job with its trigger', async () => {
+  const now = at('2026-12-14T08:01')
+  const store = openStore(':memory:', { now: () => now })
+  const started = []
+  const { scheduler, ticker } = schedulerWith({ store, now, start: async (trigger) => { started.push(trigger); return { ok: true, runId: 1 } } })
+  await scheduler.tick()
+  assert.deepEqual(started, ['schedule'])
+  assert.equal(ticker().ms, 60_000)
+})
+
+test('overlap records a skipped run', async () => {
+  const now = at('2026-12-14T08:01')
+  const store = openStore(':memory:', { now: () => now })
+  const { scheduler } = schedulerWith({ store, now, start: async () => ({ ok: false, message: 'already running' }) })
+  await scheduler.tick()
+  const row = store.lastRun('branch-sync')
+  assert.equal(row.trigger, 'schedule')
+  assert.equal(row.status, 'skipped')
+  assert.equal(row.error, 'overlap')
+})
+
+test('a skipped slot is not retried on the next tick', async () => {
+  let now = at('2026-12-14T08:01')
+  const store = openStore(':memory:', { now: () => now })
+  let calls = 0
+  const scheduler = createScheduler({
+    jobs: [{ name: 'branch-sync', hours: HOURS, days: DAYS, start: async () => { calls++; return { ok: false, message: 'already running' } } }],
+    store, now: () => now, setInterval: () => 1,
+  })
+  await scheduler.tick()
+  now = at('2026-12-14T08:02')
+  await scheduler.tick()
+  assert.equal(calls, 1)
+})
+
+test('a job that throws on start does not stop the tick', async () => {
+  const now = at('2026-12-14T08:01')
+  const store = openStore(':memory:', { now: () => now })
+  const { scheduler } = schedulerWith({ store, now, start: async () => { throw new Error('boom') } })
+  await assert.doesNotReject(scheduler.tick())
+})
+
+test('stop clears the interval', () => {
+  const store = openStore(':memory:')
+  const cleared = []
+  const scheduler = createScheduler({
+    jobs: [], store, now: () => new Date(), setInterval: () => 42, clearInterval: (handle) => cleared.push(handle),
+  })
+  scheduler.stop()
+  assert.deepEqual(cleared, [42])
+})
+
+test('recoverInterrupted marks a stale running row failed with interrupted', async () => {
+  const store = openStore(':memory:')
+  const stale = store.startRun({ automation: 'branch-sync', trigger: 'schedule' })
+  const done = store.startRun({ automation: 'branch-sync', trigger: 'manual' })
+  store.finishRun(done, { status: 'ok' })
+  let resets = 0
+  const count = await recoverInterrupted(store, { resetCheckouts: async () => { resets++ } })
+  assert.equal(count, 1)
+  assert.equal(resets, 1)
+  const row = store.db.prepare('SELECT status, error FROM runs WHERE id = ?').get(stale)
+  assert.deepEqual({ ...row }, { status: 'failed', error: 'interrupted' })
+  assert.equal(store.runningRuns('branch-sync').length, 0)
+})
+
+test('recoverInterrupted with nothing running resets nothing', async () => {
+  const store = openStore(':memory:')
+  let resets = 0
+  assert.equal(await recoverInterrupted(store, { resetCheckouts: async () => { resets++ } }), 0)
+  assert.equal(resets, 0)
+})
+
+function deferred() {
+  let resolve
+  const promise = new Promise((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+function jobsWith(runBranchSync, store = openStore(':memory:')) {
+  return createJobs({ config: {}, store, notifier: {}, getBoard: async () => ({}), dry: false, runBranchSync })
+}
+
+test('startJob starts a run and returns its id', async () => {
+  const store = openStore(':memory:')
+  const finish = deferred()
+  const jobs = jobsWith(async (job) => {
+    store.startRun({ automation: 'branch-sync', trigger: job.trigger })
+    await finish.promise
+  }, store)
+  const result = jobs.startJob('branch-sync', 'manual')
+  assert.equal(result.ok, true)
+  assert.equal(result.runId, store.lastRun('branch-sync').id)
+  finish.resolve()
+})
+
+test('startJob while the update phase runs is already running', async () => {
+  const finish = deferred()
+  const jobs = jobsWith(async () => { await finish.promise })
+  assert.equal(jobs.startJob('branch-sync', 'manual').ok, true)
+  assert.deepEqual(jobs.startJob('branch-sync', 'schedule'), { ok: false, message: 'already running' })
+  finish.resolve()
+})
+
+test('the lock is released when the update phase ends, while the CI watch goes on', async () => {
+  const watch = deferred()
+  const jobs = jobsWith(async (job) => {
+    job.onUpdatesDone()
+    await watch.promise
+  })
+  jobs.startJob('branch-sync', 'manual')
+  await Promise.resolve()
+  assert.equal(jobs.startJob('branch-sync', 'schedule').ok, true)
+  watch.resolve()
+})
+
+test('the lock is released when a run throws', async () => {
+  const jobs = jobsWith(async () => { throw new Error('board down') })
+  jobs.startJob('branch-sync', 'manual')
+  await new Promise((done) => setImmediate(done))
+  assert.equal(jobs.startJob('branch-sync', 'manual').ok, true)
+})
+
+test('every run shares one watching set', async () => {
+  const seen = []
+  const jobs = jobsWith(async (job) => { seen.push(job.watching); job.onUpdatesDone() })
+  jobs.startJob('branch-sync', 'manual')
+  await new Promise((done) => setImmediate(done))
+  jobs.startJob('branch-sync', 'manual')
+  assert.equal(seen.length, 2)
+  assert.equal(seen[0], seen[1])
+})
+
+test('an unknown job is refused', () => {
+  const jobs = jobsWith(async () => {})
+  assert.deepEqual(jobs.startJob('nope', 'manual'), { ok: false, message: 'unknown job: nope' })
+})

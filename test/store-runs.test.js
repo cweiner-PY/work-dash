@@ -38,6 +38,14 @@ test('runningRuns lists only unfinished runs of that automation', () => {
   store.close()
 })
 
+test('runningRuns with no automation lists every unfinished run', () => {
+  const store = memoryStore()
+  const sync = store.startRun({ automation: 'branch-sync', trigger: 'schedule' })
+  const plan = store.startRun({ automation: 'plan', trigger: 'manual' })
+  assert.deepEqual(store.runningRuns().map((run) => run.id), [sync, plan])
+  store.close()
+})
+
 test('foreign keys are enforced', () => {
   const store = memoryStore()
   assert.throws(() => store.addEvent(999, null, 'x'))

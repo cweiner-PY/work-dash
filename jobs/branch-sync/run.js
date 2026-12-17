@@ -109,10 +109,16 @@ function summarize(items) {
 }
 
 export async function runBranchSync(
-  { config, store, notifier, trigger, watching = new Set() },
+  { config, store, notifier, trigger, watching = new Set(), onUpdatesDone = () => {} },
   { run = defaultRun, now = () => new Date(), getBoard, resolveConflict = defaultResolveConflict, watchCi = defaultWatchCi, dry = false },
 ) {
   const runId = store.startRun({ automation: 'branch-sync', trigger })
+  let updatesDone = false
+  const endUpdates = () => {
+    if (updatesDone) return
+    updatesDone = true
+    onUpdatesDone()
+  }
   try {
     let board = await getBoard({ force: true })
     const gathered = gatherTargets(board)
@@ -152,11 +158,22 @@ export async function runBranchSync(
     }
     if (posted.error) store.addEvent(runId, null, 'notify_failed', { error: posted.error })
 
-    if (watches.length) await watchCi(watches, { store, notifier, runId, run, now, config })
+    endUpdates()
+    if (watches.length) {
+      const keys = watches.map((watch) => watchKey(watch.target))
+      for (const key of keys) watching.add(key)
+      try {
+        await watchCi(watches, { store, notifier, runId, run, now, config })
+      } finally {
+        for (const key of keys) watching.delete(key)
+      }
+    }
     store.finishRun(runId, { status: summary.failed ? 'partial' : 'ok', summary })
     return { runId, summary }
   } catch (error) {
     store.finishRun(runId, { status: 'failed', error: error.message })
     throw error
+  } finally {
+    endUpdates()
   }
 }

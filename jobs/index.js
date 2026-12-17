@@ -1,0 +1,34 @@
+import { runBranchSync as defaultRunBranchSync } from './branch-sync/run.js'
+
+export const SCHEDULES = {
+  'branch-sync': { hours: [8, 11, 14, 17], days: [1, 2, 3, 4, 5] },
+}
+
+export function createJobs({ config, store, notifier, getBoard, run, now, dry = false, runBranchSync = defaultRunBranchSync }) {
+  const locked = new Set()
+  const watching = new Set()
+  const runners = {
+    'branch-sync': (job) => runBranchSync({ config, store, notifier, watching, ...job }, { run, now, getBoard, dry }),
+  }
+
+  function startJob(name, trigger) {
+    const runner = runners[name]
+    if (!runner) return { ok: false, message: `unknown job: ${name}` }
+    if (locked.has(name)) return { ok: false, message: 'already running' }
+    locked.add(name)
+    const unlock = () => locked.delete(name)
+    let finished
+    try {
+      finished = runner({ trigger, onUpdatesDone: unlock })
+    } catch (error) {
+      unlock()
+      return { ok: false, message: error.message }
+    }
+    Promise.resolve(finished)
+      .catch((error) => console.warn(`${name} run failed: ${error.message}`))
+      .finally(unlock)
+    return { ok: true, runId: store.lastRun(name)?.id }
+  }
+
+  return { names: Object.keys(runners), startJob }
+}
