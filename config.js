@@ -46,10 +46,21 @@ const DEFAULTS = {
   automations: {
     dbPath: '~/.local/share/automations/automations.db',
     logsDir: '~/.local/share/automations/logs',
+    checkouts: {
+      'PerformYard/PerformYard': { kind: 'worktree', base: '~/Work/PerformYard', dir: '~/Work/.auto/PY' },
+      'PerformYard/Logan': { kind: 'clone', dir: '~/Work/.auto/Logan' },
+    },
   },
 }
 
 const expandHome = (path) => (path.startsWith('~/') ? join(homedir(), path.slice(2)) : path)
+
+function expandCheckouts(checkouts) {
+  return Object.fromEntries(Object.entries(checkouts).map(([repo, checkout]) => [
+    repo,
+    { ...checkout, dir: expandHome(checkout.dir), ...(checkout.base ? { base: expandHome(checkout.base) } : {}) },
+  ]))
+}
 
 // A generically-named optional file for anyone who keeps one cross-tool config. This used
 // to be REQUIRED, at ~/.claude/coltw.config.json — a path named after one person's
@@ -160,7 +171,11 @@ export function loadConfig({ local, shared } = {}) {
     ...DEFAULTS,
     ...localCfg,
     docsDir,
-    automations: { dbPath: expandHome(automations.dbPath), logsDir: expandHome(automations.logsDir) },
+    automations: {
+      dbPath: expandHome(automations.dbPath),
+      logsDir: expandHome(automations.logsDir),
+      checkouts: expandCheckouts(automations.checkouts),
+    },
   }
 
   const getSafeConfig = () => {

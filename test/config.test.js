@@ -123,3 +123,13 @@ test('a partial automations block keeps the other default and expands ~', () => 
   assert.equal(loaded.automations.dbPath, join(homedir(), 'x/a.db'))
   assert.equal(loaded.automations.logsDir, join(homedir(), '.local/share/automations/logs'))
 })
+
+test('job checkouts default per repo, with ~ expanded', () => {
+  const loaded = loadConfig({ local: base, shared: { docsDir: '/d' } })
+  assert.deepEqual(loaded.automations.checkouts['PerformYard/PerformYard'], {
+    kind: 'worktree', base: join(homedir(), 'Work/PerformYard'), dir: join(homedir(), 'Work/.auto/PY'),
+  })
+  assert.deepEqual(loaded.automations.checkouts['PerformYard/Logan'], {
+    kind: 'clone', dir: join(homedir(), 'Work/.auto/Logan'),
+  })
+})

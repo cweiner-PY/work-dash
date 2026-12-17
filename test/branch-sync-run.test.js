@@ -250,3 +250,15 @@ test('a run that throws before any target is failed with the error', async () =>
   assert.equal(run.status, 'failed')
   assert.equal(run.error, 'github down')
 })
+
+test('the real resolveConflict is the default for a conflicting PR', async () => {
+  const store = openStore(':memory:', { now })
+  const fake = fakeRun()
+  await runBranchSync(
+    { config: { automations: { checkouts: {}, logsDir: '/tmp' } }, store, notifier: fakeNotifier(), trigger: 'manual' },
+    { run: fake.run, now, getBoard: async () => boardOf([{ pr: conflicting() }]), watchCi: async () => {} },
+  )
+  const item = store.db.prepare('SELECT * FROM run_items').get()
+  assert.equal(item.outcome, 'failed')
+  assert.match(JSON.parse(item.detail).reason, /no job checkout configured for PerformYard\/PerformYard/)
+})
