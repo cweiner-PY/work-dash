@@ -56,9 +56,31 @@ export function briefMessage({ ticket, jiraSite, facts, changes = [], openQuesti
   return { text: `${ticket.key} · ${ticket.title}: ${status.toLowerCase()}`, blocks }
 }
 
+const MAX_QUESTIONS = 20
+const TOPIC_LIMIT = 80
+
+function splitTopic(question) {
+  const bolded = /^\*\*(.+?)\.?\*\*\s*(.*)$/s.exec(question)
+  if (bolded) return { topic: bolded[1].replace(/\.$/, ''), detail: bolded[2] }
+  for (const separator of [' — ', ': ']) {
+    const at = question.indexOf(separator)
+    if (at > 0 && at <= TOPIC_LIMIT) return { topic: question.slice(0, at), detail: question.slice(at + separator.length) }
+  }
+  return { topic: null, detail: question }
+}
+
+const clip = (text) => (text.length > SECTION_LIMIT ? `${text.slice(0, SECTION_LIMIT - 1)}…` : text)
+
 export function questionsReply(openQuestions) {
-  const lines = openQuestions.length ? openQuestions.map((question, index) => `${index + 1}. ${question}`) : ['None.']
-  return { text: `Open questions: ${openQuestions.length}`, blocks: chunkedSections('*Open questions*', lines) }
+  if (openQuestions.length === 0) return { text: 'Open questions: 0', blocks: [section('*Open questions*\nNone.')] }
+  const blocks = [section('*Open questions*')]
+  openQuestions.slice(0, MAX_QUESTIONS).forEach((question, index) => {
+    if (index > 0) blocks.push({ type: 'divider' })
+    const { topic, detail } = splitTopic(question)
+    blocks.push(section(clip(topic ? `*${index + 1}. ${topic}*\n${detail}` : `*${index + 1}.* ${detail}`)))
+  })
+  if (openQuestions.length > MAX_QUESTIONS) blocks.push(section(`+${openQuestions.length - MAX_QUESTIONS} more in plan.md`))
+  return { text: `Open questions: ${openQuestions.length}`, blocks }
 }
 
 export function splitReply(prs) {

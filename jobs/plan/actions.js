@@ -17,7 +17,11 @@ function section(markdown, heading) {
   return end === -1 ? rest : rest.slice(0, end)
 }
 
-const plain = (text) => text.replaceAll('**', '').trim()
+function plain(text) {
+  const bolded = /^\*\*(.+?)\.?\*\*\s*(.*)$/.exec(text.trim())
+  if (bolded) return `${bolded[1].replace(/\.$/, '')} — ${bolded[2]}`.trim()
+  return text.replaceAll('**', '').trim()
+}
 
 export function planFacts(markdown) {
   const steps = (markdown.match(/^### Step /gm) ?? []).length
@@ -94,8 +98,9 @@ async function approve(key, deps) {
 async function openSession(key, { store, config, launch }) {
   const ticket = store.ticket(key)
   if (!ticket.session_id || !ticket.checkout) return { ephemeral: 'No session to open yet.' }
-  const script = `#!/bin/bash\ncd ${q(ticket.checkout)} || exit 1\nclaude --resume ${q(ticket.session_id)}\n`
-  const launched = await (launch ?? launchScript)({ script, name: key, naming: null, config, skill: null, slot: { dir: ticket.checkout } })
+  const naming = { title: `${key} — ${ticket.title ?? ''} · plan session`, titleOnly: true }
+  const script = `#!/bin/bash\nexport CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1\ncd ${q(ticket.checkout)} || exit 1\nclaude --resume ${q(ticket.session_id)}\n`
+  const launched = await (launch ?? launchScript)({ script, name: key, naming, config, skill: null, slot: { dir: ticket.checkout } })
   return launched?.ok === false ? { ephemeral: launched.message } : {}
 }
 

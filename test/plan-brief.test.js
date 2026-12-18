@@ -71,13 +71,33 @@ test('the fallback text names the ticket', () => {
   assert.match(briefMessage(fixture()).text, /PY-16001/)
 })
 
-test('questionsReply numbers every question in full', () => {
-  const reply = questionsReply(['first question, long and complete', 'second'])
-  assert.equal(sectionText(reply), '*Open questions*\n1. first question, long and complete\n2. second')
+const sectionTexts = (message) => message.blocks.filter((block) => block.type === 'section').map((block) => block.text.text)
+
+test('questionsReply gives each question its own block with a bold numbered topic', () => {
+  const reply = questionsReply([
+    'Base branch — PY-15684 is blocked by PY-15683. Confirm the base before building.',
+    'Next Sync copy and placement: no design task or Figma.',
+    '**Copy.** Confirm the label with Louisa.',
+    'Should a fallback be sticky across reconnects?',
+  ])
+  assert.deepEqual(sectionTexts(reply), [
+    '*Open questions*',
+    '*1. Base branch*\nPY-15684 is blocked by PY-15683. Confirm the base before building.',
+    '*2. Next Sync copy and placement*\nno design task or Figma.',
+    '*3. Copy*\nConfirm the label with Louisa.',
+    '*4.* Should a fallback be sticky across reconnects?',
+  ])
+  assert.ok(reply.blocks.some((block) => block.type === 'divider'))
 })
 
 test('questionsReply with none says so', () => {
-  assert.equal(sectionText(questionsReply([])), '*Open questions*\nNone.')
+  assert.deepEqual(sectionTexts(questionsReply([])), ['*Open questions*\nNone.'])
+})
+
+test('questionsReply stays under Slack’s 50-block limit', () => {
+  const reply = questionsReply(Array.from({ length: 40 }, (_, index) => `Topic ${index} — detail`))
+  assert.ok(reply.blocks.length <= 50)
+  assert.match(sectionTexts(reply).at(-1), /more in plan\.md/)
 })
 
 test('splitReply lists the PRs with subtask keys, or says one PR', () => {
@@ -86,10 +106,9 @@ test('splitReply lists the PRs with subtask keys, or says one PR', () => {
   assert.equal(sectionText(splitReply([{ position: 1, title: 'A', subtask_key: null }])), '*PR split*\nOne PR, no subtasks.')
 })
 
-test('a long questions reply is split into sections under Slack’s limit', () => {
-  const reply = questionsReply(Array.from({ length: 12 }, (_, index) => `${index} ${'x'.repeat(400)}`))
-  assert.ok(reply.blocks.every((block) => block.text.text.length <= 3000))
-  assert.ok(reply.blocks.length > 1)
+test('a very long question is cut to fit one block', () => {
+  const reply = questionsReply([`Topic — ${'x'.repeat(4000)}`])
+  assert.ok(reply.blocks.every((block) => block.type !== 'section' || block.text.text.length <= 3000))
 })
 
 test('threadReply builds a reply with optional buttons', () => {

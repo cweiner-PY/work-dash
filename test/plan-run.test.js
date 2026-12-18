@@ -347,7 +347,7 @@ test('the brief is followed by the open questions and the PR split in its thread
     assert.equal(context.posted[0].threadTs, undefined)
     assert.match(JSON.stringify(context.posted[0].blocks), /https:\/\/j\.test\/browse\/PY-1/)
     assert.equal(context.posted[1].threadTs, '1.0')
-    assert.match(textOf(context.posted[1]), /1\. q1\n2\. q2/)
+    assert.match(textOf(context.posted[1]), /\*1\.\* q1[\s\S]*\*2\.\* q2/)
     assert.equal(context.posted[2].threadTs, '1.0')
     assert.match(textOf(context.posted[2]), /1\. PY-11 — A\n2\. new subtask — B/)
   } finally {

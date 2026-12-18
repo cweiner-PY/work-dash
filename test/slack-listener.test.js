@@ -178,3 +178,12 @@ test('a failed connections.open retries with backoff', async () => {
   assert.deepEqual(timers.map((timer) => timer.ms), [1000])
   assert.equal(listener.state().lastError, 'invalid_auth')
 })
+
+test('a handler that throws tells the user privately', async () => {
+  const { listener, sockets, fetched } = harness({ onAction: async () => { throw new Error('boom') } })
+  await listener.start()
+  sockets()[0].receive(envelopeWith('decision:1:open-session'))
+  await settle()
+  const reply = fetched.find((call) => call.url === 'https://hooks.slack.com/actions/1')
+  assert.equal(reply.body.text, 'Something went wrong: boom')
+})

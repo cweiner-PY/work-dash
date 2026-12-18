@@ -72,6 +72,7 @@ export function createSlackListener(
       if (outcome?.ephemeral) await reply(action.responseUrl, outcome.ephemeral)
     } catch (error) {
       console.warn(`slack action ${action.decisionId}:${action.option} failed: ${error.message}`)
+      await reply(action.responseUrl, `Something went wrong: ${error.message}`).catch(() => {})
     }
   }
 

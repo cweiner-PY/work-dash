@@ -30,7 +30,7 @@ test('planFacts reads steps, split and open questions from plan.md', () => {
   assert.deepEqual(planFacts(PLAN), {
     steps: 3,
     split: [{ position: 1, title: 'Add the route', subtaskKey: 'PY-11' }, { position: 2, title: 'Show the button', subtaskKey: null }],
-    openQuestions: ['Base branch. Start from master or the stack?', 'Copy. Confirm the label with Louisa.'],
+    openQuestions: ['Base branch — Start from master or the stack?', 'Copy — Confirm the label with Louisa.'],
   })
 })
 
@@ -200,7 +200,7 @@ test('refresh re-reads plan.md, edits the brief and re-posts the questions', asy
   try {
     await handleAction(click(context.decisionId, 'refresh'), context.deps)
     assert.equal(context.store.ticket('PY-1').open_questions, 2)
-    assert.deepEqual(context.store.ticketBrief('PY-1').openQuestions, ['Base branch. Start from master or the stack?', 'Copy. Confirm the label with Louisa.'])
+    assert.deepEqual(context.store.ticketBrief('PY-1').openQuestions, ['Base branch — Start from master or the stack?', 'Copy — Confirm the label with Louisa.'])
     assert.match(textOf(context.updated[0]), /2 open questions/)
     assert.ok(!actionIdsOf(context.updated[0]).some((id) => id.includes(':start:')))
     assert.match(textOf(context.posted[0]), /1\. Base branch/)
@@ -234,6 +234,17 @@ test('start buttons are not built yet and leave the decision alone', async () =>
   try {
     assert.deepEqual(await handleAction(click(context.decisionId, 'start:hands-off'), context.deps), { ephemeral: 'Building isn’t wired up yet.' })
     assert.equal(context.store.pendingDecisions('PY-1').length, 1)
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('open-session names the window after the ticket and asks Claude not to rename it', async () => {
+  const context = setup()
+  try {
+    await handleAction(click(context.decisionId, 'open-session'), context.deps)
+    assert.deepEqual(context.launched[0].naming, { title: 'PY-1 — Export · plan session', titleOnly: true })
+    assert.match(context.launched[0].script, /export CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1/)
   } finally {
     context.cleanup()
   }
