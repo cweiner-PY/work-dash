@@ -13,7 +13,7 @@ export const JOB_ALLOWED_TOOLS = [
 export const PLAN_ALLOWED_TOOLS = [
   ...JOB_ALLOWED_TOOLS,
   'Skill',
-  'Bash(git fetch:*)', 'Bash(git ls-tree:*)', 'Bash(git ls-remote:*)', 'Bash(gh pr list:*)', 'Bash(gh api:*)',
+  'Bash(git fetch:*)', 'Bash(git ls-tree:*)', 'Bash(git ls-remote:*)', 'Bash(git grep:*)', 'Bash(gh pr list:*)', 'Bash(gh api:*)',
   'mcp__plugin_atlassian_atlassian__getJiraIssue', 'mcp__plugin_atlassian_atlassian__searchJiraIssuesUsingJql',
 ]
 

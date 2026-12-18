@@ -69,3 +69,12 @@ test('setTicketPrs drops pending PRs the new split no longer has', () => {
   assert.deepEqual(store.ticketPrs('PY-1').map((pr) => [pr.position, pr.subtask_key]), [[1, null]])
   store.close()
 })
+
+test('a ticket keeps its brief inputs as JSON', () => {
+  const store = memoryStore()
+  store.addTicket({ key: 'PY-1', repo: 'PerformYard/PerformYard', title: 'Export', phase: 'planned' })
+  store.updateTicket('PY-1', { brief: { facts: { steps: 3 }, changes: ['x'] } })
+  assert.deepEqual(store.ticketBrief('PY-1'), { facts: { steps: 3 }, changes: ['x'] })
+  assert.equal(store.ticketBrief('PY-404'), null)
+  store.close()
+})

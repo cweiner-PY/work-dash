@@ -1,3 +1,5 @@
+import { fromJson, toJson } from './json.js'
+
 const TICKET_COLUMNS = {
   docsDir: 'docs_dir',
   phase: 'phase',
@@ -12,6 +14,7 @@ const TICKET_COLUMNS = {
   error: 'error',
   title: 'title',
   repo: 'repo',
+  brief: 'brief',
 }
 
 const PR_COLUMNS = {
@@ -29,7 +32,7 @@ function assignments(fields, columns, kind) {
     const column = columns[name]
     if (!column) throw new Error(`unknown ${kind} field: ${name}`)
     sets.push(`${column} = ?`)
-    params.push(value)
+    params.push(name === 'brief' ? toJson(value) : value)
   }
   return { sets, params }
 }
@@ -51,6 +54,11 @@ export function ticketsArea({ db, timestamp }) {
       sets.push('updated_at = ?')
       params.push(timestamp())
       db.prepare(`UPDATE tickets SET ${sets.join(', ')} WHERE key = ?`).run(...params, key)
+    },
+
+    ticketBrief(key) {
+      const row = db.prepare('SELECT brief FROM tickets WHERE key = ?').get(key)
+      return row ? fromJson(row.brief) : null
     },
 
     ticketsInPhases(phases) {

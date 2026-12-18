@@ -1,0 +1,163 @@
+import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
+import { join } from 'node:path'
+import { launchScript, q } from '../../actions/open.js'
+import { briefMessage, questionsReply, threadReply } from './brief.js'
+import { createSubtask as defaultCreateSubtask } from './jira-write.js'
+import { suggestMode } from './mode.js'
+
+const REPEATABLE = new Set(['open-session', 'refresh'])
+const ALL_BRIEF_OPTIONS = ['open-session', 'refresh', 'approve', 'replan', 'start:hands-off', 'start:checkpoints', 'start:steer']
+const NOT_BUILT = /^(start:|continue$|stop$|fix:|skip:|ship$)/
+
+function section(markdown, heading) {
+  const match = new RegExp(`^## ${heading}\\s*$`, 'm').exec(markdown)
+  if (!match) return ''
+  const rest = markdown.slice(match.index + match[0].length)
+  const end = rest.search(/^(## |---\s*$)/m)
+  return end === -1 ? rest : rest.slice(0, end)
+}
+
+const plain = (text) => text.replaceAll('**', '').trim()
+
+export function planFacts(markdown) {
+  const steps = (markdown.match(/^### Step /gm) ?? []).length
+  const split = []
+  for (const line of section(markdown, 'PR split').split('\n')) {
+    const match = /^(\d+)\.\s+\*\*(.+?)\*\*/.exec(line)
+    if (!match) continue
+    const keyed = /^([A-Z][A-Z0-9]*-\d+)\s+—\s+(.+)$/.exec(match[2])
+    split.push({ position: Number(match[1]), title: keyed ? keyed[2] : match[2], subtaskKey: keyed ? keyed[1] : null })
+  }
+  const openQuestions = []
+  for (const line of section(markdown, 'Open questions').split('\n')) {
+    const match = /^(?:\d+\.|[-*])\s+(.+)$/.exec(line)
+    if (match) openQuestions.push(plain(match[1]))
+  }
+  return { steps, split, openQuestions }
+}
+
+function briefOptions(phase) {
+  return phase === 'approved' ? ALL_BRIEF_OPTIONS.filter((option) => option !== 'approve') : ALL_BRIEF_OPTIONS
+}
+
+async function reoffer(key, phase, { store, config, notifier }, { withButtons = true } = {}) {
+  const ticket = store.ticket(key)
+  const brief = store.ticketBrief(key) ?? { facts: { steps: 0 }, changes: [], openQuestions: [], suggestion: null }
+  store.expireDecisions(key)
+  const decisionId = withButtons
+    ? store.addDecision({ subject: 'plan-brief', ticketKey: key, question: 'plan brief', status: 'pending', options: briefOptions(phase), slackChannel: ticket.slack_channel, slackTs: ticket.slack_ts })
+    : null
+  const message = briefMessage({
+    ticket: { key, title: ticket.title ?? key }, jiraSite: config.jiraSite,
+    facts: { ...brief.facts, split: store.ticketPrs(key) }, changes: brief.changes ?? [], openQuestions: brief.openQuestions ?? [],
+    suggestion: brief.suggestion ?? null, decisionId, phase,
+  })
+  if (ticket.slack_ts) await notifier.update({ channel: ticket.slack_channel, ts: ticket.slack_ts, ...message })
+  return decisionId
+}
+
+const reply = (notifier, ticket, text) => notifier.post({ ...threadReply({ text }), threadTs: ticket.slack_ts ?? undefined })
+
+async function approve(key, deps) {
+  const { store, config, notifier, jira } = deps
+  const createSubtask = jira?.createSubtask ?? defaultCreateSubtask
+  const ticket = store.ticket(key)
+  const prs = store.ticketPrs(key)
+  const created = []
+  const existed = prs.filter((pr) => pr.subtask_key).length
+  if (prs.length > 1) {
+    for (const pr of prs.filter((row) => !row.subtask_key)) {
+      try {
+        const subtaskKey = await createSubtask(config, { parentKey: key, summary: pr.title, assigneeAccountId: config.myAccountId })
+        store.updateTicketPr(key, pr.position, { subtaskKey })
+        created.push(subtaskKey)
+      } catch (error) {
+        await reoffer(key, ticket.phase, deps)
+        const sofar = created.length ? ` Created before it failed: ${created.join(', ')}.` : ''
+        await reply(notifier, ticket, `Approve failed: ${error.message}.${sofar} Nothing else changed; Approve again to retry.`)
+        return {}
+      }
+    }
+  }
+  store.updateTicket(key, { phase: 'approved' })
+  await reoffer(key, 'approved', deps)
+  let summary
+  if (prs.length <= 1) summary = 'one PR, no subtasks'
+  else {
+    const plural = created.length === 1 ? 'subtask' : 'subtasks'
+    summary = `${created.length} ${plural} created${created.length ? ` (${created.join(', ')})` : ''}${existed ? `, ${existed} already existed` : ''}`
+  }
+  await reply(notifier, ticket, `Approved · ${summary}. The ticket stays in To Do until you start it.`)
+  return {}
+}
+
+async function openSession(key, { store, config, launch }) {
+  const ticket = store.ticket(key)
+  if (!ticket.session_id || !ticket.checkout) return { ephemeral: 'No session to open yet.' }
+  const script = `#!/bin/bash\ncd ${q(ticket.checkout)} || exit 1\nclaude --resume ${q(ticket.session_id)}\n`
+  const launched = await (launch ?? launchScript)({ script, name: key, naming: null, config, skill: null, slot: { dir: ticket.checkout } })
+  return launched?.ok === false ? { ephemeral: launched.message } : {}
+}
+
+async function refresh(key, deps) {
+  const { store, config, notifier } = deps
+  const ticket = store.ticket(key)
+  const planPath = join(ticket.docs_dir ?? '', 'plan.md')
+  if (!ticket.docs_dir || !existsSync(planPath)) return { ephemeral: 'No plan.md to read.' }
+  const facts = planFacts(readFileSync(planPath, 'utf8'))
+  const previous = store.ticketBrief(key) ?? {}
+  if (facts.split.length) store.setTicketPrs(key, facts.split)
+  const merged = { ...previous.facts, steps: facts.steps, openQuestions: facts.openQuestions }
+  const suggestion = suggestMode({ ...merged, touches: previous.facts?.touches ?? {} }, { smallSteps: config.automations.plan.smallSteps })
+  store.updateTicket(key, {
+    openQuestions: facts.openQuestions.length, suggestedMode: suggestion?.mode ?? null,
+    brief: { ...previous, facts: merged, openQuestions: facts.openQuestions, suggestion },
+  })
+  const decision = store.pendingDecisions(key).find((row) => row.subject === 'plan-brief')
+  const message = briefMessage({
+    ticket: { key, title: ticket.title ?? key }, jiraSite: config.jiraSite, facts: { ...merged, split: store.ticketPrs(key) },
+    changes: previous.changes ?? [], openQuestions: facts.openQuestions, suggestion, decisionId: decision?.id ?? null, phase: ticket.phase,
+  })
+  if (ticket.slack_ts) await notifier.update({ channel: ticket.slack_channel, ts: ticket.slack_ts, ...message })
+  await notifier.post({ ...questionsReply(facts.openQuestions), threadTs: ticket.slack_ts ?? undefined })
+  return {}
+}
+
+async function replan(key, deps) {
+  const { store, notifier, wakePlans } = deps
+  const ticket = store.ticket(key)
+  if (ticket.docs_dir) {
+    const stamp = new Date().toISOString().replaceAll(':', '-')
+    const target = join(ticket.docs_dir, 'superseded', stamp)
+    for (const file of ['plan.md', 'alternatives.md']) {
+      const path = join(ticket.docs_dir, file)
+      if (!existsSync(path)) continue
+      mkdirSync(target, { recursive: true })
+      renameSync(path, join(target, file))
+    }
+  }
+  await reoffer(key, ticket.phase, deps, { withButtons: false })
+  store.updateTicket(key, { phase: 'queued', error: null })
+  await reply(notifier, ticket, 'Re-planning. The old plan is kept in the docs folder under superseded/.')
+  wakePlans?.()
+  return {}
+}
+
+const HANDLERS = { approve, replan, 'open-session': openSession, refresh }
+
+export async function handleAction({ decisionId, option }, deps) {
+  const { store } = deps
+  const decision = store.decision(decisionId)
+  if (!decision) return { ephemeral: 'Already handled.' }
+  if (!(decision.options ?? []).includes(option)) return { ephemeral: 'That button isn’t available here.' }
+  if (NOT_BUILT.test(option)) return { ephemeral: 'Building isn’t wired up yet.' }
+  const handler = HANDLERS[option]
+  if (!handler) return { ephemeral: 'That button isn’t available here.' }
+  if (REPEATABLE.has(option)) {
+    if (decision.status !== 'pending') return { ephemeral: 'Already handled.' }
+    return handler(decision.ticket_key, deps)
+  }
+  const answered = store.answerDecision(decisionId, { answer: option, via: 'slack' })
+  if (!answered.ok) return { ephemeral: 'Already handled.' }
+  return handler(decision.ticket_key, deps)
+}

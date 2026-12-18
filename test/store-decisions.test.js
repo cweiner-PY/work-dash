@@ -84,3 +84,11 @@ test('pendingDecisions lists only pending decisions of the ticket', () => {
   assert.deepEqual(store.pendingDecisions('PY-1').map((row) => row.id), [kept])
   store.close()
 })
+
+test('decision reads one decision with its options parsed', () => {
+  const store = memoryStore()
+  const id = pendingDecision(store, { options: ['approve'] })
+  assert.deepEqual(store.decision(id).options, ['approve'])
+  assert.equal(store.decision(999), null)
+  store.close()
+})

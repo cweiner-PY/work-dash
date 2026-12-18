@@ -17,3 +17,13 @@ test('an artifact is recorded', () => {
   assert.equal(artifact.created_at, '2026-12-17T14:00:00.000Z')
   store.close()
 })
+
+test('lastArtifact finds the newest of a kind, and addArtifact records what it supersedes', () => {
+  const store = openStore(':memory:')
+  const first = store.addArtifact({ ticketKey: 'PY-1', kind: 'plan', path: '/a/plan.md' })
+  const second = store.addArtifact({ ticketKey: 'PY-1', kind: 'plan', path: '/a/plan.md', supersedesId: first })
+  assert.equal(store.lastArtifact('PY-1', 'plan').id, second)
+  assert.equal(store.lastArtifact('PY-1', 'plan').supersedes_id, first)
+  assert.equal(store.lastArtifact('PY-2', 'plan'), null)
+  store.close()
+})

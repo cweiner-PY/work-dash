@@ -1,9 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { briefMessage, threadReply } from '../jobs/plan/brief.js'
+import { briefMessage, questionsReply, splitReply, threadReply } from '../jobs/plan/brief.js'
 
 const fixture = (overrides = {}) => ({
   ticket: { key: 'PY-16001', title: 'Add export button to goals report' },
+  jiraSite: 'https://performyard.atlassian.net',
   facts: { steps: 7, split: [{ position: 1, title: 'A' }, { position: 2, title: 'B' }] },
   changes: ['uses the existing report-export job, not a new Lambda'],
   openQuestions: ['does export respect the report\'s column filters?'],
@@ -15,53 +16,80 @@ const fixture = (overrides = {}) => ({
 const buttons = (message) => message.blocks.filter((block) => block.type === 'actions').flatMap((block) => block.elements)
 const actionIds = (message) => buttons(message).map((button) => button.action_id)
 const buttonFor = (message, option) => buttons(message).find((button) => button.action_id === `decision:42:${option}`)
-const textOf = (message) => message.blocks.filter((block) => block.type === 'section').map((block) => block.text.text).join('\n')
+const sectionText = (message) => message.blocks.filter((block) => block.type === 'section').map((block) => block.text.text).join('\n')
+const contextText = (message) => message.blocks.filter((block) => block.type === 'context').flatMap((block) => block.elements.map((element) => element.text)).join('\n')
 
-test('brief header matches the sketch', () => {
-  const text = textOf(briefMessage(fixture()))
-  assert.match(text, /\*PY-16001\* · Add export button to goals report/)
-  assert.match(text, /Planned · 2 PRs \(stacked\) · 7 steps · 1 open question\b/)
-  assert.match(text, /Changed: uses the existing report-export job, not a new Lambda/)
-  assert.match(text, /Open: does export respect the report's column filters\?/)
+test('the title line links the key to Jira', () => {
+  assert.match(sectionText(briefMessage(fixture())), /^\*<https:\/\/performyard\.atlassian\.net\/browse\/PY-16001\|PY-16001>\* · Add export button to goals report/)
+})
+
+test('the status line is small context text', () => {
+  const message = briefMessage(fixture())
+  assert.equal(contextText(message), 'Planned · 2 PRs (stacked) · 7 steps · 1 open question')
+  assert.doesNotMatch(sectionText(message), /Planned ·/)
 })
 
 test('one PR and plural questions read naturally', () => {
-  const text = textOf(briefMessage(fixture({ facts: { steps: 3, split: [] }, openQuestions: ['a', 'b'] })))
-  assert.match(text, /Planned · 1 PR · 3 steps · 2 open questions/)
+  assert.equal(contextText(briefMessage(fixture({ facts: { steps: 3, split: [] }, openQuestions: ['a', 'b'] }))), 'Planned · 1 PR · 3 steps · 2 open questions')
 })
 
-test('brief: no start buttons with open questions, and +N more past three', () => {
-  const message = briefMessage(fixture({ openQuestions: ['a', 'b', 'c', 'd'] }))
-  assert.deepEqual(actionIds(message), ['decision:42:open-session', 'decision:42:approve', 'decision:42:replan'])
-  assert.match(textOf(message), /\+1 more/)
-  assert.doesNotMatch(textOf(message), /Open: d/)
+test('the brief never lists the questions themselves', () => {
+  assert.doesNotMatch(sectionText(briefMessage(fixture({ openQuestions: ['secret question'] }))), /secret question|Open:/)
 })
 
-test('brief: with no open questions the suggested start is primary', () => {
+test('changes are listed, and absent without changes', () => {
+  assert.equal((sectionText(briefMessage(fixture({ changes: ['one', 'two'] }))).match(/Changed:/g) ?? []).length, 2)
+  assert.doesNotMatch(sectionText(briefMessage(fixture({ changes: [] }))), /Changed:/)
+})
+
+test('no start buttons with open questions', () => {
+  assert.deepEqual(actionIds(briefMessage(fixture({ openQuestions: ['a'] }))), ['decision:42:open-session', 'decision:42:refresh', 'decision:42:approve', 'decision:42:replan'])
+})
+
+test('with no open questions the suggested start is primary', () => {
   const message = briefMessage(fixture({ openQuestions: [], suggestion: { mode: 'checkpoints', reason: 'touches a backend route' } }))
   assert.deepEqual(actionIds(message), [
-    'decision:42:open-session', 'decision:42:approve', 'decision:42:replan',
+    'decision:42:open-session', 'decision:42:refresh', 'decision:42:approve', 'decision:42:replan',
     'decision:42:start:hands-off', 'decision:42:start:checkpoints', 'decision:42:start:steer',
   ])
   assert.equal(buttonFor(message, 'start:checkpoints').style, 'primary')
   assert.equal(buttonFor(message, 'start:hands-off').style, undefined)
-  assert.match(textOf(message), /Suggest: Checkpoints \(touches a backend route\)/)
-  assert.match(textOf(message), /0 open questions/)
-})
-
-test('brief shows one Changed line per scrutiny change and none without changes', () => {
-  assert.equal((textOf(briefMessage(fixture({ changes: ['one', 'two'] }))).match(/Changed:/g) ?? []).length, 2)
-  assert.doesNotMatch(textOf(briefMessage(fixture({ changes: [] }))), /Changed:/)
+  assert.match(sectionText(message), /Suggest: Checkpoints \(touches a backend route\)/)
 })
 
 test('an approved brief drops Approve and says Approved', () => {
   const message = briefMessage(fixture({ phase: 'approved', openQuestions: [], suggestion: { mode: 'hands-off', reason: 'bug fix, 2 steps' } }))
   assert.ok(!actionIds(message).includes('decision:42:approve'))
-  assert.match(textOf(message), /^Approved · /m)
+  assert.match(contextText(message), /^Approved · /)
+})
+
+test('a brief with no decision has no buttons', () => {
+  assert.deepEqual(actionIds(briefMessage(fixture({ decisionId: null }))), [])
 })
 
 test('the fallback text names the ticket', () => {
   assert.match(briefMessage(fixture()).text, /PY-16001/)
+})
+
+test('questionsReply numbers every question in full', () => {
+  const reply = questionsReply(['first question, long and complete', 'second'])
+  assert.equal(sectionText(reply), '*Open questions*\n1. first question, long and complete\n2. second')
+})
+
+test('questionsReply with none says so', () => {
+  assert.equal(sectionText(questionsReply([])), '*Open questions*\nNone.')
+})
+
+test('splitReply lists the PRs with subtask keys, or says one PR', () => {
+  assert.equal(sectionText(splitReply([{ position: 1, title: 'A', subtask_key: 'PY-11' }, { position: 2, title: 'B', subtask_key: null }])),
+    '*PR split* (stacked)\n1. PY-11 — A\n2. new subtask — B')
+  assert.equal(sectionText(splitReply([{ position: 1, title: 'A', subtask_key: null }])), '*PR split*\nOne PR, no subtasks.')
+})
+
+test('a long questions reply is split into sections under Slack’s limit', () => {
+  const reply = questionsReply(Array.from({ length: 12 }, (_, index) => `${index} ${'x'.repeat(400)}`))
+  assert.ok(reply.blocks.every((block) => block.text.text.length <= 3000))
+  assert.ok(reply.blocks.length > 1)
 })
 
 test('threadReply builds a reply with optional buttons', () => {
@@ -72,9 +100,4 @@ test('threadReply builds a reply with optional buttons', () => {
   assert.deepEqual(buttons(withButtons).map((button) => [button.action_id, button.text.text, button.style]), [
     ['decision:7:continue', 'Continue', 'primary'], ['decision:7:stop', 'Stop', undefined],
   ])
-})
-
-test('button labels', () => {
-  const message = briefMessage(fixture({ openQuestions: [], suggestion: { mode: 'hands-off', reason: 'x' } }))
-  assert.deepEqual(buttons(message).map((button) => button.text.text), ['Open session', 'Approve', 'Re-plan', 'Hands-off', 'Checkpoints', 'Steer'])
 })

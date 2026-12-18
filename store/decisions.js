@@ -10,6 +10,11 @@ export function decisionsArea({ db, insert, timestamp }) {
       )
     },
 
+    decision(id) {
+      const row = db.prepare('SELECT * FROM decisions WHERE id = ?').get(id)
+      return row ? { ...row, options: fromJson(row.options), answer: fromJson(row.answer) } : null
+    },
+
     setDecisionMessage(id, { channel, ts }) {
       db.prepare('UPDATE decisions SET slack_channel = ?, slack_ts = ? WHERE id = ?').run(channel, ts, id)
     },

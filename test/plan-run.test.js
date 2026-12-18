@@ -322,3 +322,68 @@ test('a plan that throws does not stop the queue', async () => {
   assert.deepEqual(order, ['PY-1', 'PY-2'])
   assert.equal(store.ticket('PY-1').phase, 'failed')
 })
+
+function plannedContext(scrutinyOverrides = {}) {
+  const context = setup()
+  context.config.jiraSite = 'https://j.test'
+  context.io.spawnSkill = async (options) => {
+    context.spawned.push(options)
+    if (options.prompt.startsWith('/ticket-planner')) {
+      writeFileSync(join(context.folder, 'plan.md'), '#\n')
+      return { code: 0, result: okPlanner(context.folder), sessionId: 'p' }
+    }
+    writeFileSync(join(context.folder, 'alternatives.md'), '#\n')
+    return { code: 0, result: okScrutiny(scrutinyOverrides), sessionId: 's' }
+  }
+  return context
+}
+
+test('the brief is followed by the open questions and the PR split in its thread', async () => {
+  const split = [{ position: 1, title: 'A', subtaskKey: 'PY-11' }, { position: 2, title: 'B' }]
+  const context = plannedContext({ openQuestions: ['q1', 'q2'], split })
+  try {
+    await planTicket('PY-1', context, context.io)
+    assert.equal(context.posted.length, 3)
+    assert.equal(context.posted[0].threadTs, undefined)
+    assert.match(JSON.stringify(context.posted[0].blocks), /https:\/\/j\.test\/browse\/PY-1/)
+    assert.equal(context.posted[1].threadTs, '1.0')
+    assert.match(textOf(context.posted[1]), /1\. q1\n2\. q2/)
+    assert.equal(context.posted[2].threadTs, '1.0')
+    assert.match(textOf(context.posted[2]), /1\. PY-11 — A\n2\. new subtask — B/)
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('a re-plan edits the original brief and replies in its thread, naming subtasks no longer needed', async () => {
+  const context = plannedContext({ split: [{ position: 1, title: 'A', subtaskKey: 'PY-11' }] })
+  context.store.updateTicket('PY-1', { slackChannel: 'D1', slackTs: '9.9' })
+  context.store.setTicketPrs('PY-1', [{ position: 1, title: 'A', subtaskKey: 'PY-11' }, { position: 2, title: 'Old', subtaskKey: 'PY-12' }])
+  try {
+    await planTicket('PY-1', context, context.io)
+    assert.equal(context.updated.length, 1)
+    assert.equal(context.updated[0].ts, '9.9')
+    assert.ok(context.posted.every((message) => message.threadTs === '9.9'))
+    assert.match(textOf(context.posted[0]), /Re-planned/)
+    assert.match(textOf(context.posted[0]), /PY-12/)
+    assert.equal(context.store.ticket('PY-1').slack_ts, '9.9')
+    assert.equal(context.store.pendingDecisions('PY-1')[0].slack_ts, '9.9')
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('the brief inputs are kept on the ticket and a re-plan supersedes the old artifacts', async () => {
+  const context = plannedContext({ changes: ['c1'] })
+  try {
+    await planTicket('PY-1', context, context.io)
+    const firstPlan = context.store.lastArtifact('PY-1', 'plan').id
+    assert.deepEqual(context.store.ticketBrief('PY-1').changes, ['c1'])
+    assert.equal(context.store.ticketBrief('PY-1').facts.steps, 4)
+    context.store.updateTicket('PY-1', { phase: 'queued' })
+    await planTicket('PY-1', context, context.io)
+    assert.equal(context.store.lastArtifact('PY-1', 'plan').supersedes_id, firstPlan)
+  } finally {
+    context.cleanup()
+  }
+})

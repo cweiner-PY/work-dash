@@ -1,4 +1,6 @@
 import { fetchByKeys as defaultFetchByKeys } from '../../collect/jira.js'
+import { createSlackListener } from '../../slack/listener.js'
+import { handleAction as defaultHandleAction } from './actions.js'
 import { watchTickets } from './watch.js'
 
 export function defaultStandDown(store) {
@@ -20,4 +22,18 @@ export async function runPlanWatch(
   } catch (error) {
     store.finishRun(runId, { status: 'failed', error: error.message })
   }
+}
+
+export function startButtonListener(
+  { config, store, notifier, wakePlans, dry },
+  { createListener = createSlackListener, handleAction = defaultHandleAction } = {},
+) {
+  if (dry || !config.slack?.appToken || !config.slack?.userId) return { state: () => null, stop: () => {} }
+  const listener = createListener({
+    appToken: config.slack.appToken,
+    userId: config.slack.userId,
+    onAction: (action) => handleAction(action, { config, store, notifier, wakePlans }),
+  })
+  listener.start()
+  return { state: () => listener.state(), stop: () => listener.stop() }
 }

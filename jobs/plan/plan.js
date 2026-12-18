@@ -4,13 +4,13 @@ import { join } from 'node:path'
 import { collectPlans } from '../../collect/plans.js'
 import { run as defaultRun } from '../../util/run.js'
 import { PLAN_ALLOWED_TOOLS, spawnSkill as defaultSpawnSkill } from '../claude.js'
-import { threadReply, briefMessage } from './brief.js'
+import { briefMessage, questionsReply, splitReply, threadReply } from './brief.js'
 import { ensureTicketCheckout } from './checkout.js'
 import { suggestMode } from './mode.js'
 import { fetchTicketFile, ticketFolderName } from './ticket-file.js'
 
 const LOGAN_REPO = 'PerformYard/Logan'
-const BRIEF_OPTIONS = ['open-session', 'approve', 'replan', 'start:hands-off', 'start:checkpoints', 'start:steer']
+const BRIEF_OPTIONS = ['open-session', 'refresh', 'approve', 'replan', 'start:hands-off', 'start:checkpoints', 'start:steer']
 
 async function defaultFindPlan(key, config) {
   const { plans } = await collectPlans(config)
@@ -145,26 +145,51 @@ export async function planTicket(key, { config, store, notifier }, io = {}) {
     touches: orTouches(planner, scrutiny),
     openQuestions: scrutiny.openQuestions ?? [],
   }
-  store.addArtifact({ runId, ticketKey: key, kind: 'plan', path: join(docsDir, 'plan.md'), sha256: sha256Of(join(docsDir, 'plan.md')) })
-  store.addArtifact({ runId, ticketKey: key, kind: 'plan-alternative', path: join(docsDir, 'alternatives.md'), sha256: sha256Of(join(docsDir, 'alternatives.md')) })
-  const prs = facts.split.length
+  for (const [kind, file] of [['plan', 'plan.md'], ['plan-alternative', 'alternatives.md']]) {
+    const path = join(docsDir, file)
+    store.addArtifact({ runId, ticketKey: key, kind, path, sha256: sha256Of(path), supersedesId: store.lastArtifact(key, kind)?.id ?? null })
+  }
+  const previous = store.ticketPrs(key)
+  const planned = facts.split.length
     ? facts.split.map((entry) => ({ position: entry.position, title: entry.title, subtaskKey: entry.subtaskKey ?? null }))
-    : [{ position: 1, title }]
-  store.setTicketPrs(key, prs)
+    : [{ position: 1, title, subtaskKey: null }]
+  const named = new Set(planned.map((entry) => entry.subtaskKey).filter(Boolean))
+  for (const entry of planned) {
+    const inherited = previous.find((row) => row.position === entry.position)?.subtask_key
+    if (!entry.subtaskKey && inherited && !named.has(inherited)) {
+      entry.subtaskKey = inherited
+      named.add(inherited)
+    }
+  }
+  const unneeded = previous.map((row) => row.subtask_key).filter((subtask) => subtask && !named.has(subtask))
+  store.setTicketPrs(key, planned)
 
   const suggestion = suggestMode(facts, { smallSteps: config.automations.plan.smallSteps })
   const decisionId = store.addDecision({ runId, subject: 'plan-brief', ticketKey: key, question: 'plan brief', status: 'pending', options: BRIEF_OPTIONS })
   const message = briefMessage({
-    ticket: { key, title }, facts, changes: scrutiny.changes ?? [], openQuestions: facts.openQuestions, suggestion, decisionId,
+    ticket: { key, title }, jiraSite: config.jiraSite, facts, changes: scrutiny.changes ?? [], openQuestions: facts.openQuestions, suggestion, decisionId,
   })
-  const posted = await notifier.post(message)
-  if (posted?.ts) {
-    store.setDecisionMessage(decisionId, { channel: posted.channel, ts: posted.ts })
-    store.addSlackMessage({ runId, channel: posted.channel, ts: posted.ts, kind: 'plan-brief' })
+  const existing = store.ticket(key)
+  let thread
+  if (existing.slack_ts) {
+    thread = { channel: existing.slack_channel, ts: existing.slack_ts }
+    await notifier.update({ ...thread, ...message })
+    const extra = unneeded.length ? ` Subtasks no longer in the plan (close them if you agree): ${unneeded.join(', ')}.` : ''
+    await notifier.post({ ...threadReply({ text: `Re-planned.${extra}` }), threadTs: thread.ts })
+  } else {
+    const posted = await notifier.post(message)
+    thread = posted?.ts ? { channel: posted.channel, ts: posted.ts } : null
+    if (thread) store.addSlackMessage({ runId, channel: thread.channel, ts: thread.ts, kind: 'plan-brief' })
+  }
+  if (thread) {
+    store.setDecisionMessage(decisionId, thread)
+    await notifier.post({ ...questionsReply(facts.openQuestions), threadTs: thread.ts })
+    await notifier.post({ ...splitReply(store.ticketPrs(key)), threadTs: thread.ts })
   }
   store.updateTicket(key, {
     phase: 'planned', docsDir, sessionId: context.sessionId, openQuestions: facts.openQuestions.length,
-    suggestedMode: suggestion?.mode ?? null, slackChannel: posted?.channel ?? null, slackTs: posted?.ts ?? null,
+    suggestedMode: suggestion?.mode ?? null, slackChannel: thread?.channel ?? null, slackTs: thread?.ts ?? null,
+    brief: { facts, changes: scrutiny.changes ?? [], openQuestions: facts.openQuestions, suggestion },
   })
   store.finishRun(runId, { status: 'ok', summary: { key, steps: facts.steps, openQuestions: facts.openQuestions.length, changes: scrutiny.changes ?? [] } })
   return { ok: true, phase: 'planned' }

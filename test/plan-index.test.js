@@ -42,3 +42,33 @@ test('a Done ticket becomes done, not stood-down', async () => {
   await runPlanWatch({ config, store, trigger: 'schedule', getBoard: async () => ({ items: [done], sources: { jira: { ok: true } } }), onQueued: () => {} }, { fetchByKeys: async () => [] })
   assert.equal(store.ticket('PY-3').phase, 'done')
 })
+
+import { startButtonListener } from '../jobs/plan/index.js'
+
+test('startButtonListener starts a listener when the app token is set and routes clicks', async () => {
+  const made = []
+  const createListener = (options) => {
+    const listener = { started: false, options, start: async () => { listener.started = true }, stop: () => {}, state: () => ({ connected: true }) }
+    made.push(listener)
+    return listener
+  }
+  const store = openStore(':memory:')
+  const handled = []
+  const started = startButtonListener(
+    { config: { slack: { appToken: 'xapp', userId: 'U1' } }, store, notifier: {}, wakePlans: () => {}, dry: false },
+    { createListener, handleAction: async (action, deps) => { handled.push([action, deps.store === store]); return {} } },
+  )
+  assert.equal(made.length, 1)
+  assert.equal(made[0].started, true)
+  assert.equal(made[0].options.userId, 'U1')
+  await made[0].options.onAction({ decisionId: 1, option: 'approve' })
+  assert.deepEqual(handled, [[{ decisionId: 1, option: 'approve' }, true]])
+  assert.deepEqual(started.state(), { connected: true })
+})
+
+test('startButtonListener does nothing without an app token, or in a dry run', () => {
+  const createListener = () => { throw new Error('should not be made') }
+  const store = openStore(':memory:')
+  assert.equal(startButtonListener({ config: { slack: { userId: 'U1' } }, store, notifier: {}, dry: false }, { createListener }).state(), null)
+  assert.equal(startButtonListener({ config: { slack: { appToken: 'x', userId: 'U1' } }, store, notifier: {}, dry: true }, { createListener }).state(), null)
+})

@@ -14,6 +14,7 @@ import { existsSync } from 'node:fs'
 import { openStore } from './store/db.js'
 import { createNotifier } from './notify/index.js'
 import { createJobGate, createJobs, SCHEDULES } from './jobs/index.js'
+import { startButtonListener } from './jobs/plan/index.js'
 import { createScheduler, recoverInterrupted } from './jobs/scheduler.js'
 import { resetJobCheckout } from './jobs/checkout.js'
 import { run } from './util/run.js'
@@ -112,14 +113,18 @@ async function resetCheckouts() {
 }
 
 const jobGate = createJobGate(Object.keys(SCHEDULES))
+let buttons = null
 
 async function startAutomations() {
   try {
     const store = openStore(config.automations.dbPath)
     const interrupted = await recoverInterrupted(store, { resetCheckouts })
     if (interrupted) console.warn(`marked ${interrupted} interrupted run(s) failed`)
-    const jobs = createJobs({ config, store, notifier: createNotifier(config), getBoard: board, run, now: () => new Date(), dry })
+    const notifier = createNotifier(config)
+    const jobs = createJobs({ config, store, notifier, getBoard: board, run, now: () => new Date(), dry })
     jobGate.open(jobs)
+    buttons = startButtonListener({ config, store, notifier, wakePlans: () => jobs.planQueue.wake(), dry })
+    jobs.planQueue.wake()
     createScheduler({
       jobs: jobs.names.map((name) => ({ name, ...SCHEDULES[name], start: (trigger) => jobs.startJob(name, trigger) })),
       store,
@@ -131,7 +136,7 @@ async function startAutomations() {
 }
 
 export const routes = new Map()
-registerRoutes(routes, { getBoard: () => board(), config, deps: { dry }, jobs: jobGate })
+registerRoutes(routes, { getBoard: () => board(), config, deps: { dry }, jobs: jobGate, automationState: () => ({ listener: buttons?.state() ?? null }) })
 
 const server = createServer(async (req, res) => {
   try {
