@@ -32,7 +32,7 @@ function setup({ prs = [{ position: 1, title: 'Add the route', subtaskKey: 'PY-1
     finisher: () => ({ ok: true, fixed: [], raised: [], browser: 'done' }),
     openPr: () => ({ ok: true, pr: prNumber++, url: `https://github.com/pr/${prNumber - 1}` }),
     testTicket: () => ({ ok: true, ship: join(docsDir, 'ship.md') }),
-    closeBug: () => ({ ok: true, ship: join(docsDir, 'ship.md') }),
+    bugNotes: () => ({ ok: true, ship: join(docsDir, 'ship.md') }),
     fix: () => ({ ok: true }),
   }
   const behaviour = { ...defaults, ...skills }
@@ -43,7 +43,7 @@ function setup({ prs = [{ position: 1, title: 'Add the route', subtaskKey: 'PY-1
         : options.prompt.startsWith('/ticket-finisher') ? 'finisher'
           : options.prompt.startsWith('/open-pr') ? 'openPr'
             : options.prompt.startsWith('/test-ticket') ? 'testTicket'
-              : 'closeBug'
+              : 'bugNotes'
     const result = behaviour[which](options)
     return { code: result ? 0 : 1, result, sessionId: `${which}-session`, ...(result ? {} : { error: 'claude exited with 1' }) }
   }
@@ -161,12 +161,12 @@ test('hands-off runs to the end, drafts the testing notes and offers Ship it', a
   }
 })
 
-test('a bug also runs close-bug before Ship it', async () => {
+test('a bug also runs bug-notes before Ship it', async () => {
   const context = setup({ kind: 'bug', prs: [{ position: 1, title: 'Fix it' }] })
   try {
     await context.builds.start('PY-1', 'hands-off')
     await context.builds.idle()
-    assert.ok(context.spawned.some((call) => call.prompt.startsWith('/close-bug PY-1 --unattended')))
+    assert.ok(context.spawned.some((call) => call.prompt.startsWith('/bug-notes PY-1 --unattended')))
   } finally {
     context.cleanup()
   }

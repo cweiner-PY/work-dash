@@ -60,7 +60,7 @@ work-dash also records which phase each ticket is in, so other automations can s
 | Trigger | One check, run on each pass: assigned to Colt, in the active sprint, status category To Do, not planned yet. It covers both orders ("in sprint, then assigned" and "assigned, then pulled into the sprint"). The same gate as the board's display |
 | Plan already exists | If the docs folder already has a `plan.md` (Colt ran `/ticket-planner` by hand), adopt it: skip planning, run scrutiny only, send the brief. Never overwrite it |
 | Subtask status | work-dash moves each subtask: In Progress when its build starts, In Code Review when its PR goes to review (on Ship it) |
-| Finishing skills | A build runs `ticket-finisher`, `test-ticket` (testing instructions and QA Impact for Colt's own ticket), `open-pr` (draft) and, for bugs, `close-bug`, all unattended. Every other skill is available and used when it fits |
+| Finishing skills | A build runs `ticket-finisher`, `test-ticket` (testing instructions and QA Impact for Colt's own ticket), `open-pr` (draft) and, for bugs, `bug-notes`, all unattended. Every other skill is available and used when it fits |
 | What goes out without Colt | Nothing others see. PRs open as drafts; Jira text (testing instructions, QA Impact, bug Root Cause and comment) is drafted, not posted. The thread presents it all with a **Ship it** button |
 | Browser checks | Need port 8888. If it's taken, wait up to 30 minutes (configurable), then say so in the thread |
 | Planned once | A ticket is planned once. Leaving To Do and returning does not re-plan it. Re-plan is a button |
@@ -214,7 +214,7 @@ can't be pressed twice.
   for phase.
 - **Finishing each PR** (all modes but steer): after a subtask's steps, the build runs
   `ticket-finisher` unattended (see "Review findings" below), then `open-pr` (draft). After the last PR,
-  `test-ticket` drafts testing instructions and QA Impact, and for a bug `close-bug` drafts
+  `test-ticket` drafts testing instructions and QA Impact, and for a bug `bug-notes` drafts
   the Root Cause and resolution comment. The drafts are saved in the docs folder
   (`ship.md`) and shown in the thread with **Ship it**.
 - **Review findings:** `ticket-finisher` analyzes each of its review findings and decides
@@ -318,18 +318,17 @@ drafts written to a file, and a `WD_RESULT` line at the end.
   watches CI, as branch sync does).
 - **`test-ticket`:** own-ticket mode only; writes testing instructions and QA Impact to
   `ship.md` instead of Jira.
-- **`close-bug`:** reworked as part of this project (below).
+- **`bug-notes`** (was `close-bug`): reworked as part of this project (below).
 - Ship it posts what these drafted, through work-dash's Jira calls and `open-pr ready`.
 
-## The `close-bug` rework
+## The `bug-notes` rework (was `close-bug`)
 
-Colt wants to repurpose `close-bug`, and the rework is a step of this project. Its scope
-is planned together with Colt when the implementation reaches that step, not settled here.
-Colt is fine with it going first or later, whichever is easier. *(Builder's call: late, just
-before the build's finishing steps, since only bug tickets in a finished build need it.)*
-What job 3 needs from it at minimum: an unattended mode that drafts the bug's Root Cause, Bug
-Introduced and resolution comment into `ship.md` without posting, and a `WD_RESULT` line, so
-Ship it can post them.
+Planned with Colt on 2026-12-18. `close-bug` is renamed `bug-notes` and runs during code
+review, not at close-out. It finds the root cause and when the bug was introduced, drafts
+Root Cause, Bug Introduced and a short Jira resolution comment, and checks the PR's bug
+checklist. It never changes the ticket's status. Interactive runs write each piece after
+approval. `--unattended` writes `## Root cause`, `## Bug introduced`, `## Resolution comment`
+and `## PR checklist` to `ship.md` and ends with a `WD_RESULT` line, so Ship it can post them.
 
 ## Store: migration 002
 

@@ -152,8 +152,8 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     const tested = await skill(key, 'test-ticket', ticket.checkout, `/test-ticket ${key} --unattended --docs ${ticket.docs_dir} --base origin/master`)
     if (tested.result?.ok !== true) await say(key, `Testing notes weren't drafted: ${tested.result?.error ?? tested.error ?? 'no result'}. Write them by hand before Ship it.`)
     if (store.ticketBrief(key)?.facts?.kind === 'bug') {
-      const closed = await skill(key, 'close-bug', ticket.checkout, `/close-bug ${key} --unattended --docs ${ticket.docs_dir}`)
-      if (closed.result?.ok !== true) await say(key, `Bug notes weren't drafted: ${closed.result?.error ?? closed.error ?? 'no result'}.`)
+      const noted = await skill(key, 'bug-notes', ticket.checkout, `/bug-notes ${key} --unattended --docs ${ticket.docs_dir}`)
+      if (noted.result?.ok !== true) await say(key, `Bug notes weren't drafted: ${noted.result?.error ?? noted.error ?? 'no result'}.`)
     }
     store.updateTicket(key, { phase: 'ready-to-ship', sessionBranch: top?.branch ?? null })
     await offerShipIfClear(key)

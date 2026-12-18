@@ -4,7 +4,7 @@
 
 **Goal:** When Colt gets a To Do ticket in the active sprint, work-dash plans it, scrutinizes the plan, briefs him in one Slack thread, and approves, builds and ships it from that thread's buttons.
 
-**Architecture:** A second job beside branch sync inside the work-dash server. A 15-minute watch finds qualifying tickets. Headless `claude -p` runs the skills (`ticket-planner`, `plan-scrutiny`, `ticket-finisher`, `open-pr`, `test-ticket`, `close-bug`) in a per-ticket job checkout. A new Socket Mode listener turns Slack button clicks into `store.answerDecision` calls, which drive approve, build and ship.
+**Architecture:** A second job beside branch sync inside the work-dash server. A 15-minute watch finds qualifying tickets. Headless `claude -p` runs the skills (`ticket-planner`, `plan-scrutiny`, `ticket-finisher`, `open-pr`, `test-ticket`, `bug-notes`) in a per-ticket job checkout. A new Socket Mode listener turns Slack button clicks into `store.answerDecision` calls, which drive approve, build and ship.
 
 **Tech Stack:** Node 26 ESM, `node:sqlite`, `node:test`, built-in `fetch` and `WebSocket`, Slack Web API + Socket Mode, Jira REST v3, `gh`, `claude -p`. No new dependencies.
 
@@ -59,7 +59,7 @@
 | `jobs/plan/phase.js` | reported phase from row + Jira + GitHub |
 | `jobs/index.js`, `server.js` (modify) | wire job, listener, recovery |
 | `cli/doctor.js` (modify) | listener and app-token checks, ticket checkouts dir |
-| skills (`ColtW/skills/…`) | `ticket-planner`, `plan-scrutiny` (new), `ticket-finisher`, `open-pr`, `test-ticket`, `close-bug` |
+| skills (`ColtW/skills/…`) | `ticket-planner`, `plan-scrutiny` (new), `ticket-finisher`, `open-pr`, `test-ticket`, `bug-notes` (was `close-bug`) |
 
 ---
 
@@ -604,7 +604,7 @@ test('branch sync skips branches of a running build', () => { /* busyBranches ha
 Run: `node --test test/plan-build.test.js test/plan-port.test.js test/branch-sync-gather.test.js`
 Expected: FAIL
 
-- [ ] **Step 3: Implement.** Per subtask: fetch; `git switch -c wd/<KEY>-<n> <base>` where base is `origin/master` for 1, else `origin/<previous branch>` (fetched first); `installIfLockChanged`; `/ticket-planner <KEY> --unattended --work <n>`; `waitForPort` then `/ticket-finisher --unattended` (with `--no-browser` when the port stayed busy); `/open-pr --unattended`; record `branch`, `prNumber`, `state: 'opened'`; store the build session id and branch on the ticket. After the last PR: `/test-ticket <KEY> --unattended`, and `/close-bug <KEY> --unattended` for bugs (Task 12), then phase `ready-to-ship` with the Ship it summary. `stop` sets a flag checked between steps. `fix:<n>` resumes the build session with "fix finding n" and pushes. Subtasks move to In Progress as each starts. Server wiring passes `busyBranches` from `ticketPrs` of `building` tickets to branch sync.
+- [ ] **Step 3: Implement.** Per subtask: fetch; `git switch -c wd/<KEY>-<n> <base>` where base is `origin/master` for 1, else `origin/<previous branch>` (fetched first); `installIfLockChanged`; `/ticket-planner <KEY> --unattended --work <n>`; `waitForPort` then `/ticket-finisher --unattended` (with `--no-browser` when the port stayed busy); `/open-pr --unattended`; record `branch`, `prNumber`, `state: 'opened'`; store the build session id and branch on the ticket. After the last PR: `/test-ticket <KEY> --unattended`, and `/bug-notes <KEY> --unattended` for bugs (Task 12), then phase `ready-to-ship` with the Ship it summary. `stop` sets a flag checked between steps. `fix:<n>` resumes the build session with "fix finding n" and pushes. Subtasks move to In Progress as each starts. Server wiring passes `busyBranches` from `ticketPrs` of `building` tickets to branch sync.
 
 - [ ] **Step 4: Run to verify they pass**
 
@@ -663,7 +663,7 @@ test('done: the ticket checkout is removed', async () => { /* removeTicketChecko
 Run: `node --test test/plan-ship.test.js test/plan-phase.test.js test/scheduler.test.js test/plan-watch.test.js`
 Expected: FAIL
 
-- [ ] **Step 3: Implement.** For bugs, ship also writes Root Cause (`customfield_10058`), Bug Introduced (`customfield_10096`) when drafted, the resolution comment, and transitions the bug as `close-bug`'s rework decides (Task 12). The Ship it message lists exactly these actions before the button. Doctor adds: ticket checkouts dir writable, `automations.plan.repos` each have a job checkout, listener connected. README: a "Plan and approve" section; SETUP: nothing new to create in Slack (app already two-way), one line on `automations.plan`.
+- [ ] **Step 3: Implement.** For bugs, ship also writes Root Cause (`customfield_10058`), Bug Introduced (`customfield_10096`) when drafted, and the resolution comment, from `bug-notes`' drafts (Task 12). No bug-specific transition: `bug-notes` never moves status. The Ship it message lists exactly these actions before the button. Doctor adds: ticket checkouts dir writable, `automations.plan.repos` each have a job checkout, listener connected. README: a "Plan and approve" section; SETUP: nothing new to create in Slack (app already two-way), one line on `automations.plan`.
 
 - [ ] **Step 4: Run to verify they pass**
 
@@ -679,12 +679,12 @@ git commit -m "feat(plan): ship it, phases, stand-down and recovery"
 
 ---
 
-### Task 12: `close-bug` rework (planned together with Colt)
+### Task 12: `close-bug` → `bug-notes` rework (planned together with Colt)
 
-**Files:** `~/Work/claude_code_tools/ColtW/skills/close-bug/SKILL.md`
+**Files:** `~/Work/claude_code_tools/ColtW/skills/bug-notes/SKILL.md` (renamed from `close-bug`), references in `open-pr`, `bug-triage` and the ColtW README
 
 **Interfaces:**
-- Produces, at minimum: `/close-bug <KEY> --unattended` drafts `## Root cause`, `## Bug introduced`, `## Resolution comment` and `## Transition` into `<docsDir>/ship.md`, and ends with `WD_RESULT {"ok":true,"ship":"…/ship.md"}`. Never posts.
+- Produces: `/bug-notes <KEY> --unattended --docs <dir>` drafts `## Root cause`, `## Bug introduced`, `## Resolution comment` and `## PR checklist` into `<docsDir>/ship.md`, and ends with `WD_RESULT {"ok":true,"ship":"…/ship.md"}`. Never posts.
 
 - [ ] **Step 1: Stop and plan the rework with Colt.** Ask what he wants `close-bug` to become, then write its scope here as steps before editing. Tasks 10 and 11 consume only the minimum interface above; if Colt's rework changes it, update their `parseShip` and ship order to match.
 - [ ] **Step 2: Implement the agreed rework.**
