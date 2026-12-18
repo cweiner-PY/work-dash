@@ -4,10 +4,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { artifactsArea } from './artifacts.js'
 import { decisionsArea } from './decisions.js'
 import init from './migrations/001-init.js'
+import tickets from './migrations/002-tickets.js'
 import { runsArea } from './runs.js'
 import { slackArea } from './slack.js'
+import { ticketsArea } from './tickets.js'
 
-const MIGRATIONS = [init]
+const MIGRATIONS = [init, tickets]
 
 function migrate(db, timestamp) {
   db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)')
@@ -43,6 +45,7 @@ export function openStore(path, { now = () => new Date() } = {}) {
     ...decisionsArea(context),
     ...slackArea(context),
     ...artifactsArea(context),
+    ...ticketsArea(context),
     close() {
       db.close()
     },
