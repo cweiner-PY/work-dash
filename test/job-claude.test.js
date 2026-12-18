@@ -166,3 +166,10 @@ test('build tools can push and open PRs but never write Jira', () => {
   assert.ok(!BUILD_ALLOWED_TOOLS.some((tool) => /gh pr ready|transitionJiraIssue|editJiraIssue|addCommentToJiraIssue|addOrEditJiraIssueComment|createJiraIssue/.test(tool)))
   for (const tool of PLAN_ALLOWED_TOOLS) assert.ok(BUILD_ALLOWED_TOOLS.includes(tool))
 })
+
+test('addDirs pass one --add-dir per directory', () => withLog(async (logPath) => {
+  const fake = fakeSpawn({ output: resultLine('WD_RESULT {}') })
+  await spawnSkill({ cwd: '/auto/tickets/PY-1', prompt: 'x', addDirs: ['/docs', '/other'], timeoutMs: 1000, logPath }, { spawn: fake.spawn })
+  const { args } = fake.spawned[0]
+  assert.deepEqual(args.filter((arg, index) => args[index - 1] === '--add-dir'), ['/docs', '/other'])
+}))

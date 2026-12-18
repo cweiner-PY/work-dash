@@ -11,6 +11,7 @@ const TICKET_COLUMNS = {
   openQuestions: 'open_questions',
   error: 'error',
   title: 'title',
+  repo: 'repo',
 }
 
 const PR_COLUMNS = {

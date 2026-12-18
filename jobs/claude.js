@@ -66,7 +66,7 @@ export function parseResult(streamJson) {
   }
 }
 
-export function spawnSkill({ cwd, prompt, allowedTools = JOB_ALLOWED_TOOLS, resume = null, timeoutMs, killGraceMs = 10_000, logPath }, { spawn = nodeSpawn } = {}) {
+export function spawnSkill({ cwd, prompt, allowedTools = JOB_ALLOWED_TOOLS, resume = null, addDirs = [], timeoutMs, killGraceMs = 10_000, logPath }, { spawn = nodeSpawn } = {}) {
   mkdirSync(dirname(logPath), { recursive: true })
   const log = createWriteStream(logPath)
   const args = [
@@ -76,6 +76,7 @@ export function spawnSkill({ cwd, prompt, allowedTools = JOB_ALLOWED_TOOLS, resu
     '--allowedTools', allowedTools.join(','),
   ]
   if (resume) args.push('--resume', resume)
+  for (const dir of addDirs) args.push('--add-dir', dir)
   return new Promise((resolve) => {
     let output = ''
     let settled = false

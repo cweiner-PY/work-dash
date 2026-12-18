@@ -255,3 +255,30 @@ test('plan-watch is a job that records its run', async () => {
   assert.deepEqual(watched, ['schedule'])
   assert.equal(store.lastRun('plan-watch').status, 'ok')
 })
+
+test('a ticket queued by plan-watch is planned through the queue', async () => {
+  const store = openStore(':memory:')
+  const planned = []
+  const jobs = createJobs({
+    config: {}, store, notifier: {}, getBoard: async () => ({}), dry: false,
+    runPlanWatch: async ({ onQueued }) => {
+      store.addTicket({ key: 'PY-1', repo: 'PerformYard/PerformYard', title: 't', phase: 'queued' })
+      onQueued('PY-1')
+    },
+    planTicket: async (key) => { planned.push(key); store.updateTicket(key, { phase: 'planned' }) },
+  })
+  jobs.startJob('plan-watch', 'schedule')
+  await new Promise((done) => setImmediate(done))
+  await jobs.planQueue.idle()
+  assert.deepEqual(planned, ['PY-1'])
+})
+
+test('a dry run never plans', async () => {
+  const store = openStore(':memory:')
+  store.addTicket({ key: 'PY-1', repo: 'PerformYard/PerformYard', title: 't', phase: 'queued' })
+  const planned = []
+  const jobs = createJobs({ config: {}, store, notifier: {}, getBoard: async () => ({}), dry: true, planTicket: async (key) => { planned.push(key) } })
+  jobs.planQueue.wake()
+  await jobs.planQueue.idle()
+  assert.deepEqual(planned, [])
+})
