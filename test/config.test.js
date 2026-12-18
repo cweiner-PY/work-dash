@@ -135,3 +135,19 @@ test('job checkouts default per repo, with ~ expanded', () => {
     lockfile: 'bun.lock', install: ['bun', 'install', '--frozen-lockfile'], rollups: [],
   })
 })
+
+test('plan automation defaults', () => {
+  const c = loadConfig({ local: base, shared: { docsDir: '/docs', cloudId: 'cid' } })
+  assert.deepEqual(c.automations.plan, {
+    repos: { PY: 'PerformYard/PerformYard', LOGAN: 'PerformYard/Logan' },
+    smallSteps: 5, portWaitMinutes: 30, planTimeoutMinutes: 30, buildTimeoutMinutes: 90,
+  })
+  assert.equal(c.automations.ticketsDir, join(homedir(), 'Work/.auto/tickets'))
+})
+
+test('plan automation settings can be overridden one at a time', () => {
+  const c = loadConfig({ local: { ...base, automations: { plan: { smallSteps: 8 }, ticketsDir: '~/t' } }, shared: { docsDir: '/docs', cloudId: 'cid' } })
+  assert.equal(c.automations.plan.smallSteps, 8)
+  assert.equal(c.automations.plan.portWaitMinutes, 30)
+  assert.equal(c.automations.ticketsDir, join(homedir(), 't'))
+})

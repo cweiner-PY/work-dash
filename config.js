@@ -46,6 +46,11 @@ const DEFAULTS = {
   automations: {
     dbPath: '~/.local/share/automations/automations.db',
     logsDir: '~/.local/share/automations/logs',
+    ticketsDir: '~/Work/.auto/tickets',
+    plan: {
+      repos: { PY: 'PerformYard/PerformYard', LOGAN: 'PerformYard/Logan' },
+      smallSteps: 5, portWaitMinutes: 30, planTimeoutMinutes: 30, buildTimeoutMinutes: 90,
+    },
     checkouts: {
       'PerformYard/PerformYard': {
         kind: 'worktree', base: '~/Work/PerformYard', dir: '~/Work/.auto/PY',
@@ -180,6 +185,8 @@ export function loadConfig({ local, shared } = {}) {
     automations: {
       dbPath: expandHome(automations.dbPath),
       logsDir: expandHome(automations.logsDir),
+      ticketsDir: expandHome(automations.ticketsDir),
+      plan: { ...DEFAULTS.automations.plan, ...localCfg.automations?.plan },
       checkouts: expandCheckouts(automations.checkouts),
     },
   }
