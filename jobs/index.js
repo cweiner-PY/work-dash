@@ -2,6 +2,7 @@ import { runBranchSync as defaultRunBranchSync } from './branch-sync/run.js'
 
 export const SCHEDULES = {
   'branch-sync': { hours: [8, 11, 14, 17], days: [1, 2, 3, 4, 5] },
+  'plan-watch': { everyMinutes: 15, days: [1, 2, 3, 4, 5] },
 }
 
 export function createJobs({ config, store, notifier, getBoard, run, now, dry = false, runBranchSync = defaultRunBranchSync }) {

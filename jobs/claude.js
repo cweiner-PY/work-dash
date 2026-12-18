@@ -10,6 +10,21 @@ export const JOB_ALLOWED_TOOLS = [
   'Bash(npm run:*)', 'Bash(npx prettier:*)',
 ]
 
+export const PLAN_ALLOWED_TOOLS = [
+  ...JOB_ALLOWED_TOOLS,
+  'Skill',
+  'Bash(git fetch:*)', 'Bash(git ls-tree:*)', 'Bash(gh pr list:*)', 'Bash(gh api:*)',
+  'mcp__plugin_atlassian_atlassian__getJiraIssue', 'mcp__plugin_atlassian_atlassian__searchJiraIssuesUsingJql',
+]
+
+export const BUILD_ALLOWED_TOOLS = [
+  ...PLAN_ALLOWED_TOOLS,
+  'Bash(git push:*)', 'Bash(git branch:*)', 'Bash(git switch:*)',
+  'Bash(gh pr create:*)', 'Bash(gh pr edit:*)',
+  'Bash(npm test:*)', 'Bash(npx:*)', 'Bash(uv run:*)', 'Bash(lsof:*)',
+  'mcp__plugin_playwright_playwright',
+]
+
 const RESULT_PREFIX = 'WD_RESULT '
 
 function finalResultText(streamJson) {
@@ -26,6 +41,19 @@ function finalResultText(streamJson) {
   return text
 }
 
+export function parseSessionId(streamJson) {
+  for (const line of streamJson.split('\n')) {
+    if (!line.trim()) continue
+    try {
+      const message = JSON.parse(line)
+      if (message.type === 'system' && message.subtype === 'init' && typeof message.session_id === 'string') return message.session_id
+    } catch {
+      continue
+    }
+  }
+  return null
+}
+
 export function parseResult(streamJson) {
   const text = finalResultText(streamJson)
   if (text == null) return null
@@ -38,7 +66,7 @@ export function parseResult(streamJson) {
   }
 }
 
-export function spawnSkill({ cwd, prompt, allowedTools = JOB_ALLOWED_TOOLS, timeoutMs, killGraceMs = 10_000, logPath }, { spawn = nodeSpawn } = {}) {
+export function spawnSkill({ cwd, prompt, allowedTools = JOB_ALLOWED_TOOLS, resume = null, timeoutMs, killGraceMs = 10_000, logPath }, { spawn = nodeSpawn } = {}) {
   mkdirSync(dirname(logPath), { recursive: true })
   const log = createWriteStream(logPath)
   const args = [
@@ -47,6 +75,7 @@ export function spawnSkill({ cwd, prompt, allowedTools = JOB_ALLOWED_TOOLS, time
     '--permission-mode', 'dontAsk',
     '--allowedTools', allowedTools.join(','),
   ]
+  if (resume) args.push('--resume', resume)
   return new Promise((resolve) => {
     let output = ''
     let settled = false
@@ -74,10 +103,11 @@ export function spawnSkill({ cwd, prompt, allowedTools = JOB_ALLOWED_TOOLS, time
       finish({ code: null, result: null, error: error.code === 'ENOENT' ? 'claude not found on PATH' : error.message })
     })
     child.on('close', (code) => {
-      if (timedOut) return finish({ code: null, result: null, error: 'timed out' })
+      const sessionId = parseSessionId(output)
+      if (timedOut) return finish({ code: null, result: null, sessionId, error: 'timed out' })
       const result = parseResult(output)
-      if (result == null && code !== 0) return finish({ code, result: null, error: `claude exited with ${code}` })
-      finish({ code, result })
+      if (result == null && code !== 0) return finish({ code, result: null, sessionId, error: `claude exited with ${code}` })
+      finish({ code, result, sessionId })
     })
   })
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createScheduler, dueTrigger, recoverInterrupted } from '../jobs/scheduler.js'
-import { createJobGate, createJobs } from '../jobs/index.js'
+import { createScheduler, dueInterval, dueTrigger, recoverInterrupted } from '../jobs/scheduler.js'
+import { SCHEDULES, createJobGate, createJobs } from '../jobs/index.js'
 import { openStore } from '../store/db.js'
 
 const HOURS = [8, 11, 14, 17]
@@ -199,4 +199,41 @@ test('job routes say automations are off when the store failed', () => {
   const gate = createJobGate(['branch-sync'])
   gate.fail('database is locked')
   assert.deepEqual(gate.startJob('branch-sync', 'manual'), { ok: false, message: 'automations are off: database is locked' })
+})
+
+const every15 = (now, lastRun = null) => dueInterval({ now: at(now), lastRun, everyMinutes: 15, days: DAYS })
+
+test('an interval job with no run is due on a weekday', () => {
+  assert.equal(every15('2026-12-16T10:00'), 'schedule')
+})
+
+test('an interval job that ran under the interval ago is not due', () => {
+  assert.equal(every15('2026-12-16T10:00', ranAt('2026-12-16T09:50')), null)
+})
+
+test('an interval job that ran the interval ago is due', () => {
+  assert.equal(every15('2026-12-16T10:00', ranAt('2026-12-16T09:45')), 'schedule')
+})
+
+test('an interval job is never due on a weekend', () => {
+  assert.equal(every15('2026-12-19T10:00'), null)
+})
+
+test('the scheduler starts an interval job when it is due', async () => {
+  const now = at('2026-12-16T10:00')
+  const store = openStore(':memory:', { now: () => now })
+  const started = []
+  const scheduler = createScheduler({
+    jobs: [{ name: 'plan-watch', everyMinutes: 15, days: DAYS, start: async (trigger) => { started.push(trigger); return { ok: true } } }],
+    store,
+    now: () => now,
+    setInterval: () => 1,
+  })
+  await scheduler.tick()
+  assert.deepEqual(started, ['schedule'])
+  store.close()
+})
+
+test('plan-watch runs every 15 minutes on weekdays', () => {
+  assert.deepEqual(SCHEDULES['plan-watch'], { everyMinutes: 15, days: [1, 2, 3, 4, 5] })
 })

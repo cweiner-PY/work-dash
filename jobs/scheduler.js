@@ -25,9 +25,20 @@ export function dueTrigger({ now, lastRun, hours, days }) {
   return 'catch-up'
 }
 
+export function dueInterval({ now, lastRun, everyMinutes, days }) {
+  if (!days.includes(now.getDay())) return null
+  if (lastRun && now - new Date(lastRun.started_at) < everyMinutes * 60_000) return null
+  return 'schedule'
+}
+
+function dueFor(job, now, lastRun) {
+  if (job.everyMinutes) return dueInterval({ now, lastRun, everyMinutes: job.everyMinutes, days: job.days })
+  return dueTrigger({ now, lastRun, hours: job.hours, days: job.days })
+}
+
 export function createScheduler({ jobs, store, now = () => new Date(), setInterval = globalThis.setInterval, clearInterval = globalThis.clearInterval }) {
   async function tickJob(job) {
-    const trigger = dueTrigger({ now: now(), lastRun: store.lastRun(job.name), hours: job.hours, days: job.days })
+    const trigger = dueFor(job, now(), store.lastRun(job.name))
     if (!trigger) return
     const result = await job.start(trigger)
     if (result.ok || result.message !== 'already running') return
