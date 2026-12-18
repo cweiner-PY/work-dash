@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openStore } from '../store/db.js'
@@ -31,7 +31,7 @@ function setup({ prs = [{ position: 1, title: 'Add the route', subtaskKey: 'PY-1
     work: () => ({ ok: true, commits: 2 }),
     finisher: () => ({ ok: true, fixed: [], raised: [], browser: 'done' }),
     openPr: () => ({ ok: true, pr: prNumber++, url: `https://github.com/pr/${prNumber - 1}` }),
-    testTicket: () => ({ ok: true, ship: join(docsDir, 'ship.md') }),
+    testTicket: () => { writeFileSync(join(docsDir, 'ship.md'), '## Testing instructions\n\n1. Try it.\n\n## QA Impact\n\nExports.\n'); return { ok: true, ship: join(docsDir, 'ship.md') } },
     bugNotes: () => ({ ok: true, ship: join(docsDir, 'ship.md') }),
     fix: () => ({ ok: true }),
   }
@@ -154,6 +154,7 @@ test('hands-off runs to the end, drafts the testing notes and offers Ship it', a
     assert.equal(context.store.ticket('PY-1').phase, 'ready-to-ship')
     const ship = context.posted.at(-1)
     assert.match(textOf(ship), /Ready to ship\* · 2 draft PRs/)
+    assert.match(textOf(ship), /Ship it will:\n• mark PRs #10, #11 ready for review\n• move PY-101, PY-102 to In Code Review\n• post the testing instructions as a comment on PY-1\n• write QA Impact/)
     assert.deepEqual(optionsOf(ship), ['ship', 'open-session'])
     assert.equal(context.store.pendingDecisions('PY-1').at(-1).subject, 'ship')
   } finally {

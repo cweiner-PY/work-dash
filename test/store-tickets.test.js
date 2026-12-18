@@ -78,3 +78,11 @@ test('a ticket keeps its brief inputs as JSON', () => {
   assert.equal(store.ticketBrief('PY-404'), null)
   store.close()
 })
+
+test('shipDone round-trips as a list of finished ship steps', () => {
+  const store = openStore(':memory:')
+  store.addTicket({ key: 'PY-1', repo: 'PerformYard/PerformYard', phase: 'ready-to-ship' })
+  assert.deepEqual(store.ticketShipDone('PY-1'), [])
+  store.updateTicket('PY-1', { shipDone: ['ready:10', 'qa-impact'] })
+  assert.deepEqual(store.ticketShipDone('PY-1'), ['ready:10', 'qa-impact'])
+})

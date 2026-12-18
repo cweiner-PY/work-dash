@@ -66,9 +66,9 @@ export function createScheduler({ jobs, store, now = () => new Date(), setInterv
   }
 }
 
-export async function recoverInterrupted(store, { resetCheckouts }) {
+export async function recoverInterrupted(store, { resetCheckouts, recoverTickets = async () => 0 }) {
   const running = store.runningRuns()
   for (const stale of running) store.finishRun(stale.id, { status: 'failed', error: 'interrupted' })
   if (running.length) await resetCheckouts()
-  return running.length
+  return running.length + await recoverTickets()
 }

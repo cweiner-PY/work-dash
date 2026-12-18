@@ -1,7 +1,7 @@
 import { qualifies, repoForKey, standDownReason } from './gate.js'
 
 const WATCHED_PHASES = [
-  'queued', 'planning', 'planned', 'failed', 'approved', 'building', 'waiting', 'ready-to-ship', 'stopped', 'handed-off',
+  'queued', 'planning', 'planned', 'failed', 'approved', 'build-queued', 'building', 'waiting', 'ready-to-ship', 'stopped', 'handed-off', 'shipped',
 ]
 
 async function itemsByKey(rows, board, fetchByKeys, config) {

@@ -296,3 +296,23 @@ test('createJobs builds one builder and branch sync sees its busy branches', asy
   assert.equal(typeof seen, 'function')
   assert.ok(seen() instanceof Set)
 })
+
+test('recoverInterrupted also recovers tickets and counts them', async () => {
+  const store = openStore(':memory:')
+  let recovered = 0
+  const count = await recoverInterrupted(store, { resetCheckouts: async () => {}, recoverTickets: async () => { recovered++; return 2 } })
+  assert.equal(recovered, 1)
+  assert.equal(count, 2)
+})
+
+test('createJobs gives plan-watch a stand-down that replies in the thread', async () => {
+  const store = openStore(':memory:')
+  let given = null
+  const jobs = createJobs({
+    config: { automations: { plan: {} } }, store, notifier: {}, getBoard: async () => ({}), dry: false,
+    runPlanWatch: async (job) => { given = job },
+  })
+  jobs.startJob('plan-watch', 'manual')
+  await new Promise((done) => setImmediate(done))
+  assert.equal(typeof given.standDown, 'function')
+})

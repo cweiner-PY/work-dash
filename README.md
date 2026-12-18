@@ -289,6 +289,40 @@ A missed slot (the Mac was asleep) runs once on wake unless the next slot is
 under an hour away. One run at a time; a slot that fires during a run is
 recorded as skipped.
 
+**Plan and approve** picks up tickets assigned to you, in the active sprint and in
+To Do, every 15 minutes on weekdays (`./bin/work-dash run plan-watch` to check now):
+
+- In a per-ticket job checkout (`~/Work/.auto/tickets/<KEY>`), `claude -p` runs
+  `/ticket-planner --unattended`, then `/plan-scrutiny --unattended`. The plan and
+  `alternatives.md` go in your usual docs folder. An existing `plan.md` is kept and
+  only scrutinized. Logan work found in a PY ticket is re-planned in a Logan checkout.
+- You get a brief in Slack, one thread per ticket: what changes, the PR split, and
+  the open questions in the thread. Buttons: **Open session** (resume the planning
+  session in Terminal), **Refresh** (re-read `plan.md` after you edit it), **Approve**
+  (create the split's subtasks; the ticket stays in To Do) and **Re-plan**.
+- With no open questions, the brief also offers a start mode, with one suggested:
+  **Hands-off** builds every PR and stops at Ship it; **Checkpoints** pauses after each
+  PR; **Steer** creates the first branch and opens Terminal for you. Starting moves the
+  ticket to In Progress.
+- A build stacks one draft PR per subtask (branches named after the subtask key),
+  running the plan's steps, `/ticket-finisher`, then `/open-pr` as a draft. Review
+  findings it can't safely fix itself come to the thread with Fix / Skip. It waits up
+  to 30 minutes for port 8888 before skipping browser checks. Branch sync leaves a
+  building ticket's branches alone.
+- At the end, `/test-ticket` (and `/bug-notes` for bugs) draft the testing
+  instructions, QA Impact and bug fields into `ship.md`. **Ship it** lists exactly what
+  it will do: mark the PRs ready, move the subtasks to In Code Review, and post those
+  drafts to Jira. Edit `ship.md` first to change what gets posted. A partial failure
+  says what failed, and Ship it again does only that.
+- It stands down when the ticket is started outside work-dash, unassigned or moved
+  out of the sprint, and removes the ticket's checkout when it's Done. A restart
+  mid-plan or mid-build leaves Re-plan or Continue in the thread.
+
+`GET /api/automations/state` lists tracked tickets and their phase (planned, building,
+code-review, testing, ready-to-merge…). Tune it under `automations.plan` in
+`config.json`: `repos`, `smallSteps` (the step count under which Hands-off is
+suggested), `portWaitMinutes`, `planTimeoutMinutes`, `buildTimeoutMinutes`.
+
 ```bash
 ./bin/work-dash run branch-sync      # run it now on the running server
 WORK_DASH_DRY=1 ./bin/work-dash      # every job logs what it would do, changes nothing remote

@@ -1,5 +1,5 @@
 import { runBranchSync as defaultRunBranchSync } from './branch-sync/run.js'
-import { runPlanWatch as defaultRunPlanWatch } from './plan/index.js'
+import { defaultStandDown, runPlanWatch as defaultRunPlanWatch } from './plan/index.js'
 import { createBuilds } from './plan/build.js'
 import { createPlanQueue, planTicket as defaultPlanTicket } from './plan/plan.js'
 
@@ -18,7 +18,7 @@ export function createJobs({ config, store, notifier, getBoard, run, now, dry = 
   const watching = new Set()
   const runners = {
     'branch-sync': (job) => runBranchSync({ config, store, notifier, watching, busyBranches: () => builds.busyBranches(), ...job }, { run, now, getBoard, dry }),
-    'plan-watch': (job) => runPlanWatch({ config, store, getBoard, onQueued, trigger: job.trigger }),
+    'plan-watch': (job) => runPlanWatch({ config, store, getBoard, onQueued, trigger: job.trigger, standDown: defaultStandDown({ config, store, notifier, builds, run }) }),
   }
 
   function startJob(name, trigger) {

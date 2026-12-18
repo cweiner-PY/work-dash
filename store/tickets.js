@@ -15,6 +15,7 @@ const TICKET_COLUMNS = {
   title: 'title',
   repo: 'repo',
   brief: 'brief',
+  shipDone: 'ship_done',
 }
 
 const PR_COLUMNS = {
@@ -32,7 +33,7 @@ function assignments(fields, columns, kind) {
     const column = columns[name]
     if (!column) throw new Error(`unknown ${kind} field: ${name}`)
     sets.push(`${column} = ?`)
-    params.push(name === 'brief' ? toJson(value) : value)
+    params.push(name === 'brief' || name === 'shipDone' ? toJson(value) : value)
   }
   return { sets, params }
 }
@@ -54,6 +55,11 @@ export function ticketsArea({ db, timestamp }) {
       sets.push('updated_at = ?')
       params.push(timestamp())
       db.prepare(`UPDATE tickets SET ${sets.join(', ')} WHERE key = ?`).run(...params, key)
+    },
+
+    ticketShipDone(key) {
+      const row = db.prepare('SELECT ship_done FROM tickets WHERE key = ?').get(key)
+      return fromJson(row?.ship_done) ?? []
     },
 
     ticketBrief(key) {

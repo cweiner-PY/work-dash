@@ -293,12 +293,30 @@ test('open-session on a checkpoint keeps its buttons', async () => {
   }
 })
 
-test('ship is not wired up yet and leaves the decision alone', async () => {
+test('ship runs the ship steps and says what was done', async () => {
   const context = setup()
+  const shipped = []
+  context.deps.shipTicket = async (key) => { shipped.push(key); return { ok: true, done: ['mark PR #10 ready', 'QA Impact'], failed: [], skipped: [] } }
   try {
     const id = decisionFor(context, 'ship', ['ship', 'open-session'])
-    assert.deepEqual(await handleAction(click(id, 'ship'), context.deps), { ephemeral: 'Ship it isn’t wired up yet.' })
-    assert.equal(context.store.decision(id).status, 'pending')
+    assert.deepEqual(await handleAction(click(id, 'ship'), context.deps), {})
+    assert.deepEqual(shipped, ['PY-1'])
+    assert.equal(context.store.decision(id).status, 'answered')
+    assert.match(textOf(context.posted.at(-1)), /Shipped[\s\S]*mark PR #10 ready[\s\S]*QA Impact/)
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('a partial ship lists what failed and offers Ship it again for the rest', async () => {
+  const context = setup()
+  context.deps.shipTicket = async () => ({ ok: false, done: ['QA Impact'], failed: ['testing instructions comment: Jira 500'], skipped: ['resolution comment: already posted'] })
+  try {
+    await handleAction(click(decisionFor(context, 'ship', ['ship', 'open-session']), 'ship'), context.deps)
+    const last = context.posted.at(-1)
+    assert.match(textOf(last), /Ship it partly failed[\s\S]*testing instructions comment: Jira 500[\s\S]*Skipped[\s\S]*already posted/)
+    assert.deepEqual(actionIdsOf(last).map((actionId) => actionId.split(':').slice(2).join(':')), ['ship', 'open-session'])
+    assert.equal(context.store.pendingDecisions('PY-1').at(-1).subject, 'ship')
   } finally {
     context.cleanup()
   }

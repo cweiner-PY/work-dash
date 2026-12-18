@@ -5,7 +5,8 @@
 // reports what to DO, not just that something is wrong.
 import { createServer } from 'node:net'
 import { readFileSync } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { access, stat } from 'node:fs/promises'
+import { constants } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { run } from '../util/run.js'
 import { REQUIRED_LOCAL, SHARED_PATH, resolveDocsDir, ConfigError, loadConfig, validateTeam } from '../config.js'
@@ -111,6 +112,31 @@ async function jobCheckoutCheck(repo, checkout, { runFn, isDirFn }) {
       : matches ? null : `origin is ${url}, expected a clone of ${repo}`)
 }
 
+async function isWritable(dir) {
+  let target = dir
+  while (!existsSync(target)) target = dirname(target)
+  try {
+    await access(target, constants.W_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function planChecks(automations, { isWritableFn }) {
+  const out = []
+  const ticketsDir = automations.ticketsDir
+  if (ticketsDir) {
+    const writable = await isWritableFn(ticketsDir)
+    out.push(check(`ticket checkouts ${ticketsDir}`, writable, writable ? null : `${ticketsDir} is not writable — fix the folder's permissions, or set automations.ticketsDir in config.json`))
+  }
+  for (const repo of new Set(Object.values(automations.plan?.repos ?? {}))) {
+    const has = Boolean(automations.checkouts?.[repo])
+    out.push(check(`plan repo ${repo}`, has, has ? null : `no job checkout configured — add ${repo} to automations.checkouts in config.json`))
+  }
+  return out
+}
+
 function databaseCheck(dbPath) {
   try {
     const store = openStore(dbPath)
@@ -201,7 +227,7 @@ async function toolChecks({ runFn, agentPath, isFileFn, tools }) {
 }
 
 export async function automationChecks(config, {
-  runFn = run, isDirFn = isDir, isFileFn = existsSync, fetchFn = fetch, agentPath = readAgentPath(), uid = process.getuid(),
+  runFn = run, isDirFn = isDir, isFileFn = existsSync, fetchFn = fetch, agentPath = readAgentPath(), uid = process.getuid(), isWritableFn = isWritable,
 } = {}) {
   const out = [await agentCheck({ runFn, uid }), databaseCheck(config.automations.dbPath), await slackCheck(config.slack, { fetchFn })]
   const appCheck = await slackAppCheck(config.slack, { fetchFn })
@@ -211,6 +237,7 @@ export async function automationChecks(config, {
   for (const [repo, checkout] of Object.entries(config.automations.checkouts ?? {})) {
     out.push(await jobCheckoutCheck(repo, checkout, { runFn, isDirFn }))
   }
+  out.push(...await planChecks(config.automations, { isWritableFn }))
   const installTools = Object.values(config.automations.checkouts ?? {}).map((checkout) => checkout.install?.[0]).filter(Boolean)
   const tools = [...new Set([...JOB_TOOLS, ...installTools])]
   out.push(...await toolChecks({ runFn, agentPath, isFileFn, tools }))

@@ -3,11 +3,11 @@ import { join } from 'node:path'
 import { launchScript, q } from '../../actions/open.js'
 import { briefMessage, questionsReply, threadReply } from './brief.js'
 import { suggestMode } from './mode.js'
+import { shipTicket as defaultShipTicket } from './ship.js'
 import { ensureSubtasks } from './subtasks.js'
 
 const REPEATABLE = new Set(['open-session', 'refresh'])
 const ALL_BRIEF_OPTIONS = ['open-session', 'refresh', 'approve', 'replan', 'start:hands-off', 'start:checkpoints', 'start:steer']
-const NOT_BUILT = /^ship$/
 const MODE_LABELS = { 'hands-off': 'Hands-off', checkpoints: 'Checkpoints', steer: 'Steer' }
 
 function section(markdown, heading) {
@@ -165,14 +165,33 @@ function patternHandler(option) {
   return null
 }
 
-const HANDLERS = { approve, replan, 'open-session': openSession, refresh }
+async function ship(key, deps) {
+  const { store, notifier } = deps
+  const ticket = store.ticket(key)
+  const outcome = await (deps.shipTicket ?? defaultShipTicket)(key, deps)
+  const done = outcome.done.length ? `\nDone: ${outcome.done.join('; ')}.` : ''
+  const skipped = outcome.skipped?.length ? `\nSkipped: ${outcome.skipped.join('; ')}.` : ''
+  if (outcome.ok) {
+    await reply(notifier, ticket, `*Shipped*${done}${skipped}`)
+    return {}
+  }
+  const decisionId = store.addDecision({ subject: 'ship', ticketKey: key, question: 'ship retry', status: 'pending', options: ['ship', 'open-session'] })
+  const text = `*Ship it partly failed*\nFailed: ${outcome.failed.join('; ')}.${done}${skipped}\nShip it again runs only what failed.`
+  const posted = await notifier.post({
+    ...threadReply({ text, decisionId, buttons: [{ label: 'Ship it', option: 'ship', primary: true }, { label: 'Open session', option: 'open-session' }] }),
+    threadTs: ticket.slack_ts ?? undefined,
+  })
+  if (posted?.ts) store.setDecisionMessage(decisionId, { channel: posted.channel, ts: posted.ts })
+  return {}
+}
+
+const HANDLERS = { approve, replan, 'open-session': openSession, refresh, ship }
 
 export async function handleAction({ decisionId, option }, deps) {
   const { store } = deps
   const decision = store.decision(decisionId)
   if (!decision) return { ephemeral: 'Already handled.' }
   if (!(decision.options ?? []).includes(option)) return { ephemeral: 'That button isn’t available here.' }
-  if (NOT_BUILT.test(option)) return { ephemeral: 'Ship it isn’t wired up yet.' }
   const handler = HANDLERS[option] ?? patternHandler(option)
   if (!handler) return { ephemeral: 'That button isn’t available here.' }
   if (REPEATABLE.has(option)) {

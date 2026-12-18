@@ -194,8 +194,9 @@ ln -s "$PWD/bin/work-dash" ~/.local/bin/work-dash
 
 ## 9. Automations (optional)
 
-Branch sync runs inside the server, so it needs the server running all day and a
-place to report.
+Branch sync and plan-and-approve run inside the server, so they need the server
+running all day and a place to report. Plan and approve also needs the Slack app
+token (for its buttons) and the `ColtW` skills installed.
 
 ### The Slack bot — HUMAN REQUIRED
 
@@ -219,8 +220,12 @@ the bot token is used.
 "slack": { "botToken": "xoxb-…", "appToken": "xapp-…", "userId": "U…" }
 ```
 
-`appToken` is unread until the Slack listener exists. Both tokens are stripped
-from `GET /api/config`.
+`appToken` lets the server receive button clicks over Socket Mode; nothing else in
+Slack needs creating. Both tokens are stripped from `GET /api/config`.
+
+Plan and approve works with the defaults. To change them, add
+`"plan": { "repos": { "PY": "PerformYard/PerformYard" }, "smallSteps": 5 }` (and any of
+`portWaitMinutes`, `planTimeoutMinutes`, `buildTimeoutMinutes`) under `automations`.
 
 ### Keep it running
 
@@ -241,7 +246,8 @@ them. Stop any `./bin/work-dash` you started by hand first; both want the port.
 ./bin/work-dash run branch-sync
 ```
 
-`doctor` adds the LaunchAgent, the database, the Slack token, the job checkouts
+`doctor` adds the LaunchAgent, the database, the Slack tokens, the button listener,
+the job checkouts, the ticket checkouts folder, a job checkout for every plan repo,
 and the agent's `PATH`. A missing job checkout is created on the first conflict,
 or create it with the command doctor prints. A first `run` with
 `WORK_DASH_DRY=1` set on the server shows what it would do without pushing.

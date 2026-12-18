@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { openStore } from '../store/db.js'
-import { runPlanWatch } from '../jobs/plan/index.js'
+import { defaultStandDown, recoverTickets, runPlanWatch } from '../jobs/plan/index.js'
 
 const config = { myAccountId: 'me', automations: { plan: { repos: { PY: 'PerformYard/PerformYard' } } } }
 const item = { key: 'PY-1', title: 'T', jira: { assigneeAccountId: 'me', activeSprint: 'S1', statusCategory: 'To Do' } }
@@ -24,23 +24,86 @@ test('runPlanWatch records a failed run when the board throws', async () => {
   assert.equal(run.error, 'jira down')
 })
 
-test('the default stand-down expires decisions and records the reason', async () => {
+function standDownContext(phase) {
   const store = openStore(':memory:')
-  store.addTicket({ key: 'PY-2', repo: 'PerformYard/PerformYard', title: 't', phase: 'planned' })
-  const decision = store.addDecision({ subject: 'plan-brief', ticketKey: 'PY-2', question: 'q', status: 'pending' })
-  const moved = { key: 'PY-2', title: 't', jira: { assigneeAccountId: 'me', activeSprint: 'S1', statusCategory: 'In Progress' } }
-  await runPlanWatch({ config, store, trigger: 'schedule', getBoard: async () => ({ items: [moved], sources: { jira: { ok: true } } }), onQueued: () => {} }, { fetchByKeys: async () => [] })
-  assert.equal(store.ticket('PY-2').phase, 'stood-down')
-  assert.equal(store.ticket('PY-2').error, 'started-outside')
-  assert.deepEqual(store.answerDecision(decision, { answer: 'approve', via: 'slack' }), { ok: false, reason: 'expired' })
+  store.addTicket({ key: 'PY-2', repo: 'PerformYard/PerformYard', title: 't', phase })
+  store.updateTicket('PY-2', { slackChannel: 'D1', slackTs: '5.5', brief: { facts: { steps: 2, touches: {} }, changes: [], openQuestions: [] } })
+  const posted = []
+  const updated = []
+  const removed = []
+  const stopped = []
+  const deps = {
+    store, config: { ...config, jiraSite: 'https://j.test' },
+    notifier: { post: async (message) => { posted.push(message); return { channel: 'D1', ts: '6.6' } }, update: async (message) => { updated.push(message); return { ok: true } } },
+    builds: { stop: async (key) => { stopped.push(key) } },
+    removeCheckout: async (key) => { removed.push(key) },
+  }
+  const watch = (jira) => runPlanWatch(
+    { config, store, trigger: 'schedule', onQueued: () => {}, standDown: defaultStandDown(deps), getBoard: async () => ({ items: [{ key: 'PY-2', title: 't', jira: { assigneeAccountId: 'me', activeSprint: 'S1', ...jira } }], sources: { jira: { ok: true } } }) },
+    { fetchByKeys: async () => [] },
+  )
+  return { store, posted, updated, removed, stopped, watch }
+}
+
+const sectionText = (message) => message.blocks.filter((block) => block.type === 'section').map((block) => block.text.text).join('\n')
+const hasButtons = (message) => message.blocks.some((block) => block.type === 'actions')
+
+test('started outside: phase follows Jira, start buttons go, the thread says so', async () => {
+  const context = standDownContext('planned')
+  const decision = context.store.addDecision({ subject: 'plan-brief', ticketKey: 'PY-2', question: 'q', status: 'pending' })
+  await context.watch({ statusCategory: 'In Progress' })
+  assert.equal(context.store.ticket('PY-2').phase, 'handed-off')
+  assert.equal(context.store.ticket('PY-2').error, 'started-outside')
+  assert.deepEqual(context.store.answerDecision(decision, { answer: 'approve', via: 'slack' }), { ok: false, reason: 'expired' })
+  assert.equal(hasButtons(context.updated[0]), false)
+  assert.match(sectionText(context.posted[0]), /started outside work-dash/)
+  assert.equal(context.posted[0].threadTs, '5.5')
 })
 
-test('a Done ticket becomes done, not stood-down', async () => {
+test('unassigned or out of the sprint before a start: stood down with the reason', async () => {
+  const unassigned = standDownContext('approved')
+  await unassigned.watch({ statusCategory: 'To Do', assigneeAccountId: 'someone' })
+  assert.equal(unassigned.store.ticket('PY-2').phase, 'stood-down')
+  assert.match(sectionText(unassigned.posted[0]), /no longer assigned to you/)
+  const left = standDownContext('planned')
+  await left.watch({ statusCategory: 'To Do', activeSprint: null })
+  assert.match(sectionText(left.posted[0]), /left the active sprint/)
+})
+
+test('done: the ticket checkout is removed and the thread says so', async () => {
+  const context = standDownContext('shipped')
+  await context.watch({ statusCategory: 'Done' })
+  assert.equal(context.store.ticket('PY-2').phase, 'done')
+  assert.deepEqual(context.removed, ['PY-2'])
+  assert.match(sectionText(context.posted[0]), /Done in Jira/)
+})
+
+test('done during a build: the build is stopped and cleanup waits for the next pass', async () => {
+  const context = standDownContext('building')
+  await context.watch({ statusCategory: 'Done' })
+  assert.deepEqual(context.stopped, ['PY-2'])
+  assert.deepEqual(context.removed, [])
+  assert.equal(context.store.ticket('PY-2').phase, 'building')
+})
+
+test('recoverTickets: planning becomes failed, building becomes stopped, each with a thread reply', async () => {
   const store = openStore(':memory:')
-  store.addTicket({ key: 'PY-3', repo: 'PerformYard/PerformYard', title: 't', phase: 'building' })
-  const done = { key: 'PY-3', title: 't', jira: { assigneeAccountId: 'me', activeSprint: 'S1', statusCategory: 'Done' } }
-  await runPlanWatch({ config, store, trigger: 'schedule', getBoard: async () => ({ items: [done], sources: { jira: { ok: true } } }), onQueued: () => {} }, { fetchByKeys: async () => [] })
-  assert.equal(store.ticket('PY-3').phase, 'done')
+  for (const [key, phase] of [['PY-1', 'planning'], ['PY-2', 'building'], ['PY-3', 'build-queued'], ['PY-4', 'planned']]) {
+    store.addTicket({ key, repo: 'PerformYard/PerformYard', title: key, phase })
+    store.updateTicket(key, { slackTs: `${key}.ts`, sessionId: 'sess' })
+  }
+  const posted = []
+  const notifier = { post: async (message) => { posted.push(message); return { channel: 'D1', ts: '9.9' } } }
+  assert.equal(await recoverTickets({ store, notifier }), 3)
+  assert.equal(store.ticket('PY-1').phase, 'failed')
+  assert.equal(store.ticket('PY-2').phase, 'stopped')
+  assert.equal(store.ticket('PY-3').phase, 'stopped')
+  assert.equal(store.ticket('PY-4').phase, 'planned')
+  assert.deepEqual(posted.map((message) => message.threadTs), ['PY-1.ts', 'PY-2.ts', 'PY-3.ts'])
+  const options = (message) => message.blocks.filter((block) => block.type === 'actions').flatMap((block) => block.elements.map((element) => element.action_id.split(':').slice(2).join(':')))
+  assert.deepEqual(options(posted[0]), ['replan', 'open-session'])
+  assert.deepEqual(options(posted[1]), ['continue', 'open-session'])
+  assert.match(sectionText(posted[1]), /work-dash restarted/)
 })
 
 import { startButtonListener } from '../jobs/plan/index.js'

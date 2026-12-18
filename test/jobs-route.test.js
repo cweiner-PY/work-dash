@@ -62,11 +62,18 @@ test('work-dash run says when the server is not running', async () => {
 test('automations state route reports the listener state', async () => {
   const routes = new Map()
   registerRoutes(routes, { getBoard: async () => ({ items: [] }), config: {}, automationState: () => ({ listener: { connected: true, reconnects: 0 } }) })
-  assert.deepEqual(await routes.get('GET /api/automations/state')(), { ok: true, listener: { connected: true, reconnects: 0 } })
+  assert.deepEqual(await routes.get('GET /api/automations/state')(), { ok: true, listener: { connected: true, reconnects: 0 }, tickets: [] })
 })
 
 test('automations state route says off when there is no state', async () => {
   const routes = new Map()
   registerRoutes(routes, { getBoard: async () => ({ items: [] }), config: {} })
-  assert.deepEqual(await routes.get('GET /api/automations/state')(), { ok: true, listener: null })
+  assert.deepEqual(await routes.get('GET /api/automations/state')(), { ok: true, listener: null, tickets: [] })
+})
+
+test('automations state lists tracked tickets with their derived phase', async () => {
+  const routes = new Map()
+  const tickets = async () => [{ key: 'PY-1', phase: 'code-review', stored: 'shipped' }]
+  registerRoutes(routes, { getBoard: async () => ({ items: [] }), config: {}, automationState: () => ({ listener: null, tickets }) })
+  assert.deepEqual((await routes.get('GET /api/automations/state')()).tickets, [{ key: 'PY-1', phase: 'code-review', stored: 'shipped' }])
 })

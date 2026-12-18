@@ -1,18 +1,83 @@
 import { fetchByKeys as defaultFetchByKeys } from '../../collect/jira.js'
 import { createSlackListener } from '../../slack/listener.js'
+import { run as defaultRun } from '../../util/run.js'
 import { handleAction as defaultHandleAction } from './actions.js'
+import { briefMessage, threadReply } from './brief.js'
+import { removeTicketCheckout } from './checkout.js'
 import { watchTickets } from './watch.js'
 
-export function defaultStandDown(store) {
+const STAND_DOWN_TEXT = {
+  'started-outside': 'This ticket was started outside work-dash, so work-dash stepped back. Its phase now follows Jira.',
+  unassigned: 'Stood down: this ticket is no longer assigned to you.',
+  'left-sprint': 'Stood down: this ticket left the active sprint.',
+}
+
+async function post(notifier, ticket, text, { buttons = [], decisionId = null } = {}) {
+  if (!ticket.slack_ts) return null
+  return notifier.post({ ...threadReply({ text, buttons, decisionId }), threadTs: ticket.slack_ts })
+}
+
+async function redrawBrief(key, { store, config, notifier }, statusText) {
+  const ticket = store.ticket(key)
+  const brief = store.ticketBrief(key)
+  if (!ticket.slack_ts || !brief) return
+  const message = briefMessage({
+    ticket: { key, title: ticket.title ?? key }, jiraSite: config.jiraSite, facts: { ...brief.facts, split: store.ticketPrs(key) },
+    changes: brief.changes ?? [], openQuestions: brief.openQuestions ?? [], decisionId: null, statusText,
+  })
+  await notifier.update({ channel: ticket.slack_channel, ts: ticket.slack_ts, ...message })
+}
+
+export function defaultStandDown(deps) {
+  const { store, notifier, builds = null, config } = deps
+  const removeCheckout = deps.removeCheckout ?? ((key) => removeTicketCheckout(store.ticket(key), config, { run: deps.run ?? defaultRun }))
   return async (key, reason) => {
+    const ticket = store.ticket(key)
     store.expireDecisions(key)
-    if (reason === 'done') store.updateTicket(key, { phase: 'done' })
-    else store.updateTicket(key, { phase: 'stood-down', error: reason })
+    if (reason === 'done') {
+      if (ticket.phase === 'building') {
+        await builds?.stop(key)
+        return
+      }
+      let note = 'checkout removed'
+      try {
+        await removeCheckout(key)
+      } catch (error) {
+        note = `the checkout couldn't be removed: ${error.message}`
+      }
+      store.updateTicket(key, { phase: 'done' })
+      await redrawBrief(key, deps, 'Done')
+      await post(notifier, ticket, `Done in Jira · ${note}.`)
+      return
+    }
+    store.updateTicket(key, { phase: reason === 'started-outside' ? 'handed-off' : 'stood-down', error: reason })
+    await redrawBrief(key, deps, reason === 'started-outside' ? 'Started outside work-dash' : 'Stood down')
+    await post(notifier, ticket, STAND_DOWN_TEXT[reason] ?? `Stood down: ${reason}.`)
   }
 }
 
+const RECOVER = {
+  planning: { phase: 'failed', subject: 'plan-failed', text: 'work-dash restarted while planning, so the plan didn’t finish.', buttons: [{ label: 'Re-plan', option: 'replan', primary: true }, { label: 'Open session', option: 'open-session' }] },
+  building: { phase: 'stopped', subject: 'checkpoint', text: 'work-dash restarted during the build, so it stopped. Continue picks up the unfinished PR.', buttons: [{ label: 'Continue', option: 'continue', primary: true }, { label: 'Open session', option: 'open-session' }] },
+}
+RECOVER['build-queued'] = { ...RECOVER.building, text: 'work-dash restarted while this build was queued. Continue starts it.' }
+
+export async function recoverTickets({ store, notifier }) {
+  const rows = store.ticketsInPhases(Object.keys(RECOVER))
+  for (const row of rows) {
+    const recovery = RECOVER[row.phase]
+    store.expireDecisions(row.key)
+    store.updateTicket(row.key, { phase: recovery.phase, error: 'interrupted' })
+    const options = recovery.buttons.map((button) => button.option)
+    const decisionId = store.addDecision({ subject: recovery.subject, ticketKey: row.key, question: recovery.text, status: 'pending', options })
+    const posted = await post(notifier, row, recovery.text, { buttons: recovery.buttons, decisionId })
+    if (posted?.ts) store.setDecisionMessage(decisionId, { channel: posted.channel, ts: posted.ts })
+  }
+  return rows.length
+}
+
 export async function runPlanWatch(
-  { config, store, trigger, getBoard, onQueued, standDown = defaultStandDown(store) },
+  { config, store, trigger, getBoard, onQueued, standDown },
   { fetchByKeys = defaultFetchByKeys } = {},
 ) {
   const runId = store.startRun({ automation: 'plan-watch', trigger })

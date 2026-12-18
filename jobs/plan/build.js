@@ -6,6 +6,7 @@ import { FETCH_TIMEOUT, installIfLockChanged } from '../checkout.js'
 import { threadReply } from './brief.js'
 import { createSubtask, transitionTo } from './jira-write.js'
 import { waitForPort } from './port.js'
+import { parseShip, readShip, shipActions } from './ship.js'
 import { ensureSubtasks } from './subtasks.js'
 
 const APP_PORT = 8888
@@ -131,16 +132,15 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     const pending = store.pendingDecisions(key)
     if (pending.some((row) => row.subject === 'finding' || row.subject === 'ship')) return
     const prs = store.ticketPrs(key)
-    const kind = store.ticketBrief(key)?.facts?.kind
-    const steps = [
-      `mark ${prs.length === 1 ? 'the PR' : `all ${prs.length} PRs`} ready for review`,
-      ...(prs.some((pr) => pr.subtask_key) ? ['move the subtasks to In Code Review'] : ['move the ticket to In Code Review']),
-      'post the testing instructions as a Jira comment',
-      'write QA Impact',
-      ...(kind === 'bug' ? ['write Root Cause and post the resolution comment'] : []),
-    ]
+    let drafts
+    try {
+      drafts = readShip(ticket.docs_dir)
+    } catch {
+      drafts = parseShip('')
+    }
+    const actions = shipActions(key, prs, drafts).map((action) => `• ${action}`).join('\n')
     const plural = prs.length === 1 ? 'draft PR' : 'draft PRs'
-    await say(key, `*Ready to ship* · ${prs.length} ${plural}\nShip it will: ${steps.join('; ')}.\nDrafts are in \`${join(ticket.docs_dir, 'ship.md')}\`.`, {
+    await say(key, `*Ready to ship* · ${prs.length} ${plural}\nShip it will:\n${actions}\nDrafts are in \`${join(ticket.docs_dir, 'ship.md')}\`. Edit it first to change what gets posted.`, {
       subject: 'ship', options: ['ship', 'open-session'],
       buttons: [{ label: 'Ship it', option: 'ship', primary: true }, { label: 'Open session', option: 'open-session' }],
     })

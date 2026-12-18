@@ -202,6 +202,8 @@ const autoConfig = {
   slack: {},
   automations: {
     dbPath: ':memory:',
+    ticketsDir: '/w/.auto/tickets',
+    plan: { repos: { PY: 'PerformYard/PerformYard', LOGAN: 'PerformYard/Logan' } },
     checkouts: {
       'PerformYard/PerformYard': { kind: 'worktree', base: '/w/PerformYard', dir: '/w/.auto/PY' },
       'PerformYard/Logan': { kind: 'clone', dir: '/w/.auto/Logan', install: ['bun', 'install', '--frozen-lockfile'] },
@@ -226,6 +228,7 @@ const autoDeps = (overrides = {}) => ({
   isFileFn: (path) => path.startsWith('/opt/homebrew/bin/'),
   fetchFn: async () => { throw new Error('no network in tests') },
   uid: 501,
+  isWritableFn: async () => true,
   ...overrides,
 })
 
@@ -365,4 +368,20 @@ test('a server that is not running is a note for the listener', async () => {
 test('a server without a listener is a note', async () => {
   const state = named(await automationChecks(twoWay, autoDeps({ fetchFn: withState({ ok: true, listener: null }) })), /listener/)
   assert.equal(state.warn, true)
+})
+
+test('the ticket checkouts folder must be writable', async () => {
+  const results = await automationChecks(autoConfig, autoDeps({ isWritableFn: async (dir) => dir !== '/w/.auto/tickets' }))
+  const tickets = named(results, /ticket checkouts/)
+  assert.equal(tickets.ok, false)
+  assert.match(tickets.detail, /\/w\/\.auto\/tickets/)
+})
+
+test('a plan repo without a job checkout fails', async () => {
+  const config = { ...autoConfig, automations: { ...autoConfig.automations, plan: { repos: { PY: 'PerformYard/PerformYard', HR: 'PerformYard/Hris' } } } }
+  const results = await automationChecks(config, autoDeps())
+  const missing = named(results, /plan repo PerformYard\/Hris/)
+  assert.equal(missing.ok, false)
+  assert.match(missing.detail, /automations\.checkouts/)
+  assert.equal(named(results, /plan repo PerformYard\/PerformYard/).ok, true)
 })
