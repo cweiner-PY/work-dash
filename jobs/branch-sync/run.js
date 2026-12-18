@@ -126,7 +126,7 @@ function summarize(items) {
 }
 
 export async function runBranchSync(
-  { config, store, notifier, trigger, watching = new Set(), onUpdatesDone = () => {} },
+  { config, store, notifier, trigger, watching = new Set(), busyBranches = () => new Set(), onUpdatesDone = () => {} },
   { run = defaultRun, now = () => new Date(), getBoard, resolveConflict = defaultResolveConflict, watchCi = defaultWatchCi, dry = false },
 ) {
   const runId = store.startRun({ automation: 'branch-sync', trigger })
@@ -138,7 +138,7 @@ export async function runBranchSync(
   }
   try {
     let board = await getBoard({ force: true })
-    const gathered = gatherTargets(board)
+    const gathered = gatherTargets(board, { busyBranches: busyBranches() })
     const excluded = [...gathered.excluded]
     const targets = gathered.targets.filter((target) => {
       if (!watching.has(watchKey(target))) return true

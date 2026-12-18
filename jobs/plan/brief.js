@@ -34,11 +34,11 @@ function chunkedSections(heading, lines) {
   return blocks
 }
 
-export function briefMessage({ ticket, jiraSite, facts, changes = [], openQuestions = [], suggestion = null, decisionId, phase = 'planned' }) {
-  const status = phase === 'approved' ? 'Approved' : 'Planned'
+export function briefMessage({ ticket, jiraSite, facts, changes = [], openQuestions = [], suggestion = null, decisionId, phase = 'planned', statusText = null }) {
+  const status = statusText ?? (phase === 'approved' ? 'Approved' : 'Planned')
   const link = jiraSite ? `<${jiraSite}/browse/${ticket.key}|${ticket.key}>` : ticket.key
   const lines = [`*${link}* · ${ticket.title}`, ...changes.map((change) => `Changed: ${change}`)]
-  if (suggestion && openQuestions.length === 0) lines.push(`Suggest: ${MODE_LABELS[suggestion.mode]} (${suggestion.reason})`)
+  if (suggestion && openQuestions.length === 0 && !statusText) lines.push(`Suggest: ${MODE_LABELS[suggestion.mode]} (${suggestion.reason})`)
 
   const blocks = [
     section(lines.join('\n')),

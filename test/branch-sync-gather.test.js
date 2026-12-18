@@ -132,3 +132,10 @@ test('checkInUse: no slot is not in use and runs nothing', async () => {
   assert.deepEqual(await checkInUse({ head: 'py-1', slotDir: null }, { run: fake.run }), { inUse: false })
   assert.equal(fake.calls.length, 0)
 })
+
+test('branches of a running build are excluded as build running', () => {
+  const board = { items: [item('PY-7', [pr(7, { headRefName: 'PY-71-route' }), pr(8)])] }
+  const { targets, excluded } = gatherTargets(board, { busyBranches: new Set([`${REPO}#PY-71-route`]) })
+  assert.deepEqual(targets.map((target) => target.prNumber), [8])
+  assert.deepEqual(excluded, [{ ticketKey: 'PY-7', prNumber: 7, reason: 'build running' }])
+})

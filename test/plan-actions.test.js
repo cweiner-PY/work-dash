@@ -228,12 +228,77 @@ test('replan moves the plan aside, queues the ticket and wakes the planner', asy
   }
 })
 
-test('start buttons are not built yet and leave the decision alone', async () => {
+function withBuilds(context) {
+  const calls = []
+  context.deps.builds = {
+    start: async (key, mode) => { calls.push(['start', key, mode]); return { ok: true } },
+    continue: async (key) => { calls.push(['continue', key]) },
+    stop: async (key) => { calls.push(['stop', key]) },
+    fix: async (key, n) => { calls.push(['fix', key, n]) },
+    findingAnswered: async (key) => { calls.push(['answered', key]) },
+  }
+  return calls
+}
+
+const decisionFor = (context, subject, options) => context.store.addDecision({ subject, ticketKey: 'PY-1', question: '{}', status: 'pending', options })
+
+test('a start button answers the brief, clears its buttons and starts the build in that mode', async () => {
   const context = setup()
-  context.store.db.prepare("UPDATE decisions SET options = '[\"start:hands-off\"]' WHERE id = ?").run(context.decisionId)
+  const calls = withBuilds(context)
+  context.store.db.prepare("UPDATE decisions SET options = '[\"open-session\",\"start:checkpoints\"]' WHERE id = ?").run(context.decisionId)
   try {
-    assert.deepEqual(await handleAction(click(context.decisionId, 'start:hands-off'), context.deps), { ephemeral: 'Building isn’t wired up yet.' })
-    assert.equal(context.store.pendingDecisions('PY-1').length, 1)
+    assert.deepEqual(await handleAction(click(context.decisionId, 'start:checkpoints'), context.deps), {})
+    assert.deepEqual(calls, [['start', 'PY-1', 'checkpoints']])
+    assert.deepEqual(actionIdsOf(context.updated[0]), [])
+    assert.match(textOf(context.updated[0]), /Building · Checkpoints/)
+    assert.deepEqual(await handleAction(click(context.decisionId, 'start:checkpoints'), context.deps), { ephemeral: 'Already handled.' })
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('continue and stop go to the build', async () => {
+  const context = setup()
+  const calls = withBuilds(context)
+  try {
+    await handleAction(click(decisionFor(context, 'checkpoint', ['continue', 'open-session', 'stop']), 'continue'), context.deps)
+    await handleAction(click(decisionFor(context, 'checkpoint', ['continue', 'open-session', 'stop']), 'stop'), context.deps)
+    assert.deepEqual(calls, [['continue', 'PY-1'], ['stop', 'PY-1']])
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('fix and skip answer the finding; fix runs the fix, skip just checks Ship it', async () => {
+  const context = setup()
+  const calls = withBuilds(context)
+  try {
+    await handleAction(click(decisionFor(context, 'finding', ['fix:2', 'skip:2', 'open-session']), 'fix:2'), context.deps)
+    await handleAction(click(decisionFor(context, 'finding', ['fix:3', 'skip:3', 'open-session']), 'skip:3'), context.deps)
+    assert.deepEqual(calls, [['fix', 'PY-1', 2], ['answered', 'PY-1']])
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('open-session on a checkpoint keeps its buttons', async () => {
+  const context = setup()
+  withBuilds(context)
+  try {
+    const id = decisionFor(context, 'checkpoint', ['continue', 'open-session', 'stop'])
+    await handleAction(click(id, 'open-session'), context.deps)
+    assert.equal(context.store.decision(id).status, 'pending')
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('ship is not wired up yet and leaves the decision alone', async () => {
+  const context = setup()
+  try {
+    const id = decisionFor(context, 'ship', ['ship', 'open-session'])
+    assert.deepEqual(await handleAction(click(id, 'ship'), context.deps), { ephemeral: 'Ship it isn’t wired up yet.' })
+    assert.equal(context.store.decision(id).status, 'pending')
   } finally {
     context.cleanup()
   }

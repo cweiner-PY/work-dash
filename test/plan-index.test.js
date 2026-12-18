@@ -72,3 +72,17 @@ test('startButtonListener does nothing without an app token, or in a dry run', (
   assert.equal(startButtonListener({ config: { slack: { userId: 'U1' } }, store, notifier: {}, dry: false }, { createListener }).state(), null)
   assert.equal(startButtonListener({ config: { slack: { appToken: 'x', userId: 'U1' } }, store, notifier: {}, dry: true }, { createListener }).state(), null)
 })
+
+test('startButtonListener passes the builder to the handlers', async () => {
+  let given = null
+  const createListener = (options) => ({ options, start: async () => {}, stop: () => {}, state: () => null, ...{ fire: options.onAction } })
+  const store = openStore(':memory:')
+  const builds = { start: async () => {} }
+  const made = []
+  startButtonListener(
+    { config: { slack: { appToken: 'x', userId: 'U1' } }, store, notifier: {}, builds, dry: false },
+    { createListener: (options) => { const listener = createListener(options); made.push(listener); return listener }, handleAction: async (_action, deps) => { given = deps; return {} } },
+  )
+  await made[0].options.onAction({ decisionId: 1, option: 'continue' })
+  assert.equal(given.builds, builds)
+})

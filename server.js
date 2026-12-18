@@ -123,7 +123,7 @@ async function startAutomations() {
     const notifier = createNotifier(config)
     const jobs = createJobs({ config, store, notifier, getBoard: board, run, now: () => new Date(), dry })
     jobGate.open(jobs)
-    buttons = startButtonListener({ config, store, notifier, wakePlans: () => jobs.planQueue.wake(), dry })
+    buttons = startButtonListener({ config, store, notifier, wakePlans: () => jobs.planQueue.wake(), builds: jobs.builds, dry })
     jobs.planQueue.wake()
     createScheduler({
       jobs: jobs.names.map((name) => ({ name, ...SCHEDULES[name], start: (trigger) => jobs.startJob(name, trigger) })),

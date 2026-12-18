@@ -282,3 +282,17 @@ test('a dry run never plans', async () => {
   await jobs.planQueue.idle()
   assert.deepEqual(planned, [])
 })
+
+test('createJobs builds one builder and branch sync sees its busy branches', async () => {
+  const store = openStore(':memory:')
+  let seen = null
+  const jobs = createJobs({
+    config: { automations: { plan: {} } }, store, notifier: {}, getBoard: async () => ({}), dry: false,
+    runBranchSync: async (job) => { seen = job.busyBranches; job.onUpdatesDone() },
+  })
+  assert.equal(typeof jobs.builds.start, 'function')
+  jobs.startJob('branch-sync', 'manual')
+  await new Promise((done) => setImmediate(done))
+  assert.equal(typeof seen, 'function')
+  assert.ok(seen() instanceof Set)
+})

@@ -25,14 +25,14 @@ export async function runPlanWatch(
 }
 
 export function startButtonListener(
-  { config, store, notifier, wakePlans, dry },
+  { config, store, notifier, wakePlans, builds = null, dry },
   { createListener = createSlackListener, handleAction = defaultHandleAction } = {},
 ) {
   if (dry || !config.slack?.appToken || !config.slack?.userId) return { state: () => null, stop: () => {} }
   const listener = createListener({
     appToken: config.slack.appToken,
     userId: config.slack.userId,
-    onAction: (action) => handleAction(action, { config, store, notifier, wakePlans }),
+    onAction: (action) => handleAction(action, { config, store, notifier, wakePlans, builds }),
   })
   listener.start()
   return { state: () => listener.state(), stop: () => listener.stop() }

@@ -2,12 +2,13 @@ import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchScript, q } from '../../actions/open.js'
 import { briefMessage, questionsReply, threadReply } from './brief.js'
-import { createSubtask as defaultCreateSubtask } from './jira-write.js'
 import { suggestMode } from './mode.js'
+import { ensureSubtasks } from './subtasks.js'
 
 const REPEATABLE = new Set(['open-session', 'refresh'])
 const ALL_BRIEF_OPTIONS = ['open-session', 'refresh', 'approve', 'replan', 'start:hands-off', 'start:checkpoints', 'start:steer']
-const NOT_BUILT = /^(start:|continue$|stop$|fix:|skip:|ship$)/
+const NOT_BUILT = /^ship$/
+const MODE_LABELS = { 'hands-off': 'Hands-off', checkpoints: 'Checkpoints', steer: 'Steer' }
 
 function section(markdown, heading) {
   const match = new RegExp(`^## ${heading}\\s*$`, 'm').exec(markdown)
@@ -63,36 +64,25 @@ async function reoffer(key, phase, { store, config, notifier }, { withButtons = 
 const reply = (notifier, ticket, text) => notifier.post({ ...threadReply({ text }), threadTs: ticket.slack_ts ?? undefined })
 
 async function approve(key, deps) {
-  const { store, config, notifier, jira } = deps
-  const createSubtask = jira?.createSubtask ?? defaultCreateSubtask
+  const { store, notifier } = deps
   const ticket = store.ticket(key)
-  const prs = store.ticketPrs(key)
-  const created = []
-  const existed = prs.filter((pr) => pr.subtask_key).length
-  if (prs.length > 1) {
-    for (const pr of prs.filter((row) => !row.subtask_key)) {
-      try {
-        const subtaskKey = await createSubtask(config, { parentKey: key, summary: pr.title, assigneeAccountId: config.myAccountId })
-        store.updateTicketPr(key, pr.position, { subtaskKey })
-        created.push(subtaskKey)
-      } catch (error) {
-        await reoffer(key, ticket.phase, deps)
-        const sofar = created.length ? ` Created before it failed: ${created.join(', ')}.` : ''
-        await reply(notifier, ticket, `Approve failed: ${error.message}.${sofar} Nothing else changed; Approve again to retry.`)
-        return {}
-      }
-    }
+  const outcome = await ensureSubtasks(key, deps)
+  if (!outcome.ok) {
+    await reoffer(key, ticket.phase, deps)
+    const sofar = outcome.created.length ? ` Created before it failed: ${outcome.created.join(', ')}.` : ''
+    await reply(notifier, ticket, `Approve failed: ${outcome.error}.${sofar} Nothing else changed; Approve again to retry.`)
+    return {}
   }
   store.updateTicket(key, { phase: 'approved' })
   await reoffer(key, 'approved', deps)
-  let summary
-  if (prs.length <= 1) summary = 'one PR, no subtasks'
-  else {
-    const plural = created.length === 1 ? 'subtask' : 'subtasks'
-    summary = `${created.length} ${plural} created${created.length ? ` (${created.join(', ')})` : ''}${existed ? `, ${existed} already existed` : ''}`
-  }
-  await reply(notifier, ticket, `Approved · ${summary}. The ticket stays in To Do until you start it.`)
+  await reply(notifier, ticket, `Approved · ${subtaskSummary(outcome)}. The ticket stays in To Do until you start it.`)
   return {}
+}
+
+export function subtaskSummary({ created, existed, single }) {
+  if (single) return 'one PR, no subtasks'
+  const plural = created.length === 1 ? 'subtask' : 'subtasks'
+  return `${created.length} ${plural} created${created.length ? ` (${created.join(', ')})` : ''}${existed ? `, ${existed} already existed` : ''}`
 }
 
 async function openSession(key, { store, config, launch }) {
@@ -148,6 +138,33 @@ async function replan(key, deps) {
   return {}
 }
 
+async function startBuild(key, mode, deps) {
+  const { store, config, notifier } = deps
+  const ticket = store.ticket(key)
+  const brief = store.ticketBrief(key) ?? { facts: { steps: 0 } }
+  store.expireDecisions(key)
+  if (ticket.slack_ts) {
+    const message = briefMessage({
+      ticket: { key, title: ticket.title ?? key }, jiraSite: config.jiraSite, facts: { ...brief.facts, split: store.ticketPrs(key) },
+      changes: brief.changes ?? [], openQuestions: brief.openQuestions ?? [], decisionId: null, phase: 'building', statusText: `Building · ${MODE_LABELS[mode]}`,
+    })
+    await notifier.update({ channel: ticket.slack_channel, ts: ticket.slack_ts, ...message })
+  }
+  await deps.builds.start(key, mode)
+  return {}
+}
+
+function patternHandler(option) {
+  const started = /^start:(hands-off|checkpoints|steer)$/.exec(option)
+  if (started) return (key, deps) => startBuild(key, started[1], deps)
+  if (option === 'continue') return async (key, deps) => { await deps.builds.continue(key); return {} }
+  if (option === 'stop') return async (key, deps) => { await deps.builds.stop(key); return {} }
+  const fix = /^fix:(\d+)$/.exec(option)
+  if (fix) return async (key, deps) => { await deps.builds.fix(key, Number(fix[1])); return {} }
+  if (/^skip:\d+$/.test(option)) return async (key, deps) => { await deps.builds.findingAnswered(key); return {} }
+  return null
+}
+
 const HANDLERS = { approve, replan, 'open-session': openSession, refresh }
 
 export async function handleAction({ decisionId, option }, deps) {
@@ -155,8 +172,8 @@ export async function handleAction({ decisionId, option }, deps) {
   const decision = store.decision(decisionId)
   if (!decision) return { ephemeral: 'Already handled.' }
   if (!(decision.options ?? []).includes(option)) return { ephemeral: 'That button isn’t available here.' }
-  if (NOT_BUILT.test(option)) return { ephemeral: 'Building isn’t wired up yet.' }
-  const handler = HANDLERS[option]
+  if (NOT_BUILT.test(option)) return { ephemeral: 'Ship it isn’t wired up yet.' }
+  const handler = HANDLERS[option] ?? patternHandler(option)
   if (!handler) return { ephemeral: 'That button isn’t available here.' }
   if (REPEATABLE.has(option)) {
     if (decision.status !== 'pending') return { ephemeral: 'Already handled.' }

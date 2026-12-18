@@ -1,0 +1,334 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { openStore } from '../store/db.js'
+import { branchName, createBuilds } from '../jobs/plan/build.js'
+
+const REPO = 'PerformYard/PerformYard'
+
+function setup({ prs = [{ position: 1, title: 'Add the route', subtaskKey: 'PY-101' }, { position: 2, title: 'Show the button', subtaskKey: 'PY-102' }], kind = 'story', skills = {}, portBusy = false } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'plan-build-'))
+  const docsDir = join(root, 'docs', 'PY-1:Export')
+  mkdirSync(docsDir, { recursive: true })
+  const store = openStore(':memory:', { now: () => new Date('2026-12-18T17:00:00Z') })
+  store.addTicket({ key: 'PY-1', repo: REPO, title: 'Export', phase: 'approved' })
+  store.updateTicket('PY-1', {
+    docsDir, checkout: '/auto/tickets/PY-1', sessionId: 'plan-session', slackChannel: 'D1', slackTs: '5.5',
+    brief: { facts: { kind, steps: 3, touches: {} }, changes: [], openQuestions: [], suggestion: null },
+  })
+  store.setTicketPrs('PY-1', prs)
+  const posted = []
+  const updated = []
+  const transitions = []
+  const created = []
+  const spawned = []
+  const gitCalls = []
+  const launched = []
+  let prNumber = 10
+  const defaults = {
+    work: () => ({ ok: true, commits: 2 }),
+    finisher: () => ({ ok: true, fixed: [], raised: [], browser: 'done' }),
+    openPr: () => ({ ok: true, pr: prNumber++, url: `https://github.com/pr/${prNumber - 1}` }),
+    testTicket: () => ({ ok: true, ship: join(docsDir, 'ship.md') }),
+    closeBug: () => ({ ok: true, ship: join(docsDir, 'ship.md') }),
+    fix: () => ({ ok: true }),
+  }
+  const behaviour = { ...defaults, ...skills }
+  const spawnSkill = async (options) => {
+    spawned.push(options)
+    const which = options.resume ? 'fix'
+      : options.prompt.includes('--work') ? 'work'
+        : options.prompt.startsWith('/ticket-finisher') ? 'finisher'
+          : options.prompt.startsWith('/open-pr') ? 'openPr'
+            : options.prompt.startsWith('/test-ticket') ? 'testTicket'
+              : 'closeBug'
+    const result = behaviour[which](options)
+    return { code: result ? 0 : 1, result, sessionId: `${which}-session`, ...(result ? {} : { error: 'claude exited with 1' }) }
+  }
+  const builds = createBuilds(
+    {
+      config: {
+        myAccountId: 'me', jiraSite: 'https://j.test', docsDir: join(root, 'docs'),
+        automations: { plan: { portWaitMinutes: 30, buildTimeoutMinutes: 90 }, checkouts: { [REPO]: { lockfile: 'package-lock.json', install: ['npm', 'ci'] } } },
+      },
+      store,
+      notifier: {
+        post: async (message) => { posted.push(message); return { channel: 'D1', ts: `7.${posted.length}` } },
+        update: async (message) => { updated.push(message); return { ok: true } },
+      },
+    },
+    {
+      run: async (cmd, args) => {
+        gitCalls.push([cmd, ...args])
+        if (cmd === 'lsof') return portBusy ? { code: 0, stdout: 'node *:8888 (LISTEN)', stderr: '' } : { code: 1, stdout: '', stderr: '' }
+        if (args.includes('rev-parse') && args.includes('--verify')) return { code: 1, stdout: '', stderr: '' }
+        return { code: 0, stdout: '', stderr: '' }
+      },
+      spawnSkill,
+      jira: {
+        transitionTo: async (_config, key, names) => { transitions.push([key, names[0]]); return { ok: true, to: names[0] } },
+        createSubtask: async (_config, subtask) => { created.push(subtask.summary); return `PY-20${created.length}` },
+      },
+      launch: async (options) => { launched.push(options); return { ok: true } },
+      sleep: async () => {},
+      install: async () => false,
+    },
+  )
+  return { root, docsDir, store, builds, posted, updated, transitions, created, spawned, gitCalls, launched, cleanup: () => rmSync(root, { recursive: true, force: true }) }
+}
+
+const textOf = (message) => message.blocks.filter((block) => block.type === 'section').map((block) => block.text.text).join('\n')
+const optionsOf = (message) => message.blocks.filter((block) => block.type === 'actions').flatMap((block) => block.elements.map((element) => element.action_id.split(':').slice(2).join(':')))
+const switches = (context) => context.gitCalls.filter((call) => call.includes('switch')).map((call) => call.slice(call.indexOf('switch') + 1))
+
+test('branchName starts with the subtask or ticket key and slugs the title', () => {
+  assert.equal(branchName({ key: 'PY-1', subtaskKey: 'PY-101', title: 'Add the Route (API)!' }), 'PY-101-add-the-route-api')
+  assert.equal(branchName({ key: 'PY-1', subtaskKey: null, title: 'Export' }), 'PY-1-export')
+  assert.ok(branchName({ key: 'PY-1', subtaskKey: null, title: 'x'.repeat(200) }).length <= 60)
+})
+
+test('start moves the ticket and each subtask to In Progress as it starts', async () => {
+  const context = setup()
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    assert.deepEqual(context.transitions, [['PY-1', 'In Progress'], ['PY-101', 'In Progress'], ['PY-102', 'In Progress']])
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('start creates missing subtasks first', async () => {
+  const context = setup({ prs: [{ position: 1, title: 'A' }, { position: 2, title: 'B' }] })
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    assert.deepEqual(context.created, ['A', 'B'])
+    assert.deepEqual(context.store.ticketPrs('PY-1').map((pr) => pr.subtask_key), ['PY-201', 'PY-202'])
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('subtasks are stacked: PR 2 branches from PR 1 and targets it', async () => {
+  const context = setup()
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    assert.deepEqual(switches(context), [['-c', 'PY-101-add-the-route', 'origin/master'], ['-c', 'PY-102-show-the-button', 'origin/PY-101-add-the-route']])
+    const openPrs = context.spawned.filter((call) => call.prompt.startsWith('/open-pr'))
+    assert.match(openPrs[0].prompt, /--base master /)
+    assert.match(openPrs[1].prompt, /--base PY-101-add-the-route /)
+    assert.match(openPrs[0].prompt, /--title "PY-101 Add the route"/)
+    assert.deepEqual(context.store.ticketPrs('PY-1').map((pr) => [pr.branch, pr.pr_number, pr.state]), [
+      ['PY-101-add-the-route', 10, 'opened'], ['PY-102-show-the-button', 11, 'opened'],
+    ])
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('each PR runs work, finisher with its base, then open-pr, with build tools and the docs dir', async () => {
+  const context = setup()
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    const prompts = context.spawned.map((call) => call.prompt.split(' ').slice(0, 1).join(' ') + (call.prompt.includes('--work') ? ' --work' : ''))
+    assert.deepEqual(prompts, ['/ticket-planner --work', '/ticket-finisher', '/open-pr', '/ticket-planner --work', '/ticket-finisher', '/open-pr', '/test-ticket'])
+    assert.match(context.spawned[1].prompt, new RegExp(`--docs ${context.docsDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} --base origin/master --pr 1`))
+    assert.match(context.spawned[4].prompt, /--base origin\/PY-101-add-the-route --pr 2/)
+    assert.ok(context.spawned.every((call) => call.allowedTools.includes('Bash(git push:*)')))
+    assert.ok(context.spawned.every((call) => call.addDirs.includes(context.docsDir.replace(/\/PY-1:Export$/, ''))))
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('hands-off runs to the end, drafts the testing notes and offers Ship it', async () => {
+  const context = setup()
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    assert.equal(context.store.ticket('PY-1').phase, 'ready-to-ship')
+    const ship = context.posted.at(-1)
+    assert.match(textOf(ship), /Ready to ship\* · 2 draft PRs/)
+    assert.deepEqual(optionsOf(ship), ['ship', 'open-session'])
+    assert.equal(context.store.pendingDecisions('PY-1').at(-1).subject, 'ship')
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('a bug also runs close-bug before Ship it', async () => {
+  const context = setup({ kind: 'bug', prs: [{ position: 1, title: 'Fix it' }] })
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    assert.ok(context.spawned.some((call) => call.prompt.startsWith('/close-bug PY-1 --unattended')))
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('checkpoints mode waits after each PR with Continue / Open session / Stop', async () => {
+  const context = setup()
+  try {
+    await context.builds.start('PY-1', 'checkpoints')
+    await context.builds.idle()
+    assert.equal(context.store.ticket('PY-1').phase, 'waiting')
+    const checkpoint = context.posted.at(-1)
+    assert.deepEqual(optionsOf(checkpoint), ['continue', 'open-session', 'stop'])
+    assert.match(textOf(checkpoint), /PR 1 of 2 ready.*github\.com\/pr\/10/)
+    assert.equal(context.spawned.filter((call) => call.prompt.startsWith('/open-pr')).length, 1)
+    await context.builds.continue('PY-1')
+    await context.builds.idle()
+    assert.equal(context.store.ticket('PY-1').phase, 'ready-to-ship')
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('a raised finding gets Fix / Skip and holds back Ship it until answered', async () => {
+  const context = setup({
+    prs: [{ position: 1, title: 'Export' }],
+    skills: { finisher: () => ({ ok: true, fixed: [], raised: [{ n: 1, finding: 'Unscoped query', analysis: 'changes who can see data', file: 'a.ts:3' }], browser: 'done' }) },
+  })
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    const finding = context.posted.find((message) => /Finding 1/.test(textOf(message)))
+    assert.deepEqual(optionsOf(finding), ['fix:1', 'skip:1', 'open-session'])
+    assert.match(textOf(finding), /Unscoped query[\s\S]*changes who can see data[\s\S]*a\.ts:3/)
+    assert.ok(!context.posted.some((message) => optionsOf(message).includes('ship')))
+    const decision = context.store.pendingDecisions('PY-1').find((row) => row.subject === 'finding')
+    context.store.answerDecision(decision.id, { answer: 'skip:1', via: 'slack' })
+    await context.builds.findingAnswered('PY-1')
+    assert.ok(optionsOf(context.posted.at(-1)).includes('ship'))
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('fix resumes the build session on that PR’s branch and pushes', async () => {
+  const context = setup({
+    prs: [{ position: 1, title: 'Export' }],
+    skills: { finisher: () => ({ ok: true, fixed: [], raised: [{ n: 1, finding: 'Missing check', analysis: 'a', file: 'a.ts:1' }], browser: 'done' }) },
+  })
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    const decision = context.store.pendingDecisions('PY-1').find((row) => row.subject === 'finding')
+    context.store.answerDecision(decision.id, { answer: 'fix:1', via: 'slack' })
+    await context.builds.fix('PY-1', 1)
+    const fix = context.spawned.at(-1)
+    assert.equal(fix.resume, 'work-session')
+    assert.match(fix.prompt, /Missing check/)
+    assert.match(fix.prompt, /push/)
+    assert.deepEqual(switches(context).at(-1), ['PY-1-export'])
+    assert.ok(optionsOf(context.posted.at(-1)).includes('ship'))
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('a failed step stops the build with the failure and Retry / Open session / Stop', async () => {
+  const context = setup({ skills: { work: () => ({ ok: false, failedStep: '1.3 Add the route', error: 'test still fails' }) } })
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    assert.equal(context.store.ticket('PY-1').phase, 'stopped')
+    const failure = context.posted.at(-1)
+    assert.match(textOf(failure), /PR 1 stopped at 1\.3 Add the route: test still fails/)
+    assert.deepEqual(optionsOf(failure), ['continue', 'open-session', 'stop'])
+    assert.equal(context.store.ticket('PY-1').session_id, 'work-session')
+    assert.equal(context.store.ticketPrs('PY-1')[0].state, 'failed')
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('retrying a failed PR switches back to its branch instead of creating it', async () => {
+  let attempts = 0
+  const context = setup({ prs: [{ position: 1, title: 'Export' }], skills: { work: () => (++attempts === 1 ? { ok: false, failedStep: '1.1', error: 'x' } : { ok: true, commits: 1 }) } })
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    await context.builds.continue('PY-1')
+    await context.builds.idle()
+    assert.deepEqual(switches(context), [['-c', 'PY-1-export', 'origin/master'], ['PY-1-export']])
+    assert.equal(context.store.ticket('PY-1').phase, 'ready-to-ship')
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('busy port: waits, then skips browser checks and says so', async () => {
+  const context = setup({ prs: [{ position: 1, title: 'Export' }], portBusy: true })
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    assert.match(context.spawned.find((call) => call.prompt.startsWith('/ticket-finisher')).prompt, /--no-browser/)
+    assert.ok(context.posted.some((message) => /browser checks skipped: 8888 busy/.test(textOf(message))))
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('stop between PRs leaves the build stopped with what is done', async () => {
+  const context = setup()
+  try {
+    await context.builds.start('PY-1', 'checkpoints')
+    await context.builds.idle()
+    await context.builds.stop('PY-1')
+    assert.equal(context.store.ticket('PY-1').phase, 'stopped')
+    assert.match(textOf(context.posted.at(-1)), /Stopped · 1 of 2 PRs open/)
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('a second build waits for the first', async () => {
+  const context = setup({ prs: [{ position: 1, title: 'Export' }] })
+  context.store.addTicket({ key: 'PY-2', repo: REPO, title: 'Other', phase: 'approved' })
+  context.store.updateTicket('PY-2', { docsDir: context.docsDir, checkout: '/auto/tickets/PY-2', slackTs: '8.8', brief: { facts: { kind: 'story' } } })
+  context.store.setTicketPrs('PY-2', [{ position: 1, title: 'Other' }])
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.start('PY-2', 'hands-off')
+    assert.equal(context.store.ticket('PY-2').phase, 'build-queued')
+    assert.ok(context.posted.some((message) => message.threadTs === '8.8' && /Queued/.test(textOf(message))))
+    await context.builds.idle()
+    assert.equal(context.store.ticket('PY-1').phase, 'ready-to-ship')
+    assert.equal(context.store.ticket('PY-2').phase, 'ready-to-ship')
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('steer creates the first branch, moves Jira, opens Terminal and hands off', async () => {
+  const context = setup()
+  try {
+    await context.builds.start('PY-1', 'steer')
+    assert.equal(context.store.ticket('PY-1').phase, 'handed-off')
+    assert.deepEqual(context.transitions, [['PY-1', 'In Progress'], ['PY-101', 'In Progress']])
+    assert.deepEqual(switches(context), [['-c', 'PY-101-add-the-route', 'origin/master']])
+    assert.equal(context.spawned.length, 0)
+    assert.match(context.launched[0].script, /claude /)
+    assert.match(context.launched[0].script, /plan\.md/)
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('busyBranches lists the branches of building tickets', async () => {
+  const context = setup()
+  try {
+    context.store.updateTicket('PY-1', { phase: 'building' })
+    context.store.updateTicketPr('PY-1', 1, { branch: 'PY-101-add-the-route' })
+    assert.deepEqual([...context.builds.busyBranches()], [`${REPO}#PY-101-add-the-route`])
+  } finally {
+    context.cleanup()
+  }
+})

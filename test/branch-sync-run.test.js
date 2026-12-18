@@ -51,7 +51,7 @@ function fakeNotifier(result = { via: 'slack', channel: 'D1', ts: '9.9' }) {
   }
 }
 
-async function sync(entries, { replies, store = openStore(':memory:', { now }), notifier = fakeNotifier(), watching = new Set(), dry = false, boards = null, resolveConflict, watchCi } = {}) {
+async function sync(entries, { replies, store = openStore(':memory:', { now }), notifier = fakeNotifier(), watching = new Set(), busyBranches = () => new Set(), dry = false, boards = null, resolveConflict, watchCi } = {}) {
   const fake = fakeRun(replies)
   const boardQueue = boards ? [...boards] : null
   let boardReads = 0
@@ -62,7 +62,7 @@ async function sync(entries, { replies, store = openStore(':memory:', { now }), 
   const resolved = []
   const watched = []
   const result = await runBranchSync(
-    { config: {}, store, notifier, trigger: 'manual', watching },
+    { config: {}, store, notifier, trigger: 'manual', watching, busyBranches },
     {
       run: fake.run, now, getBoard, dry,
       resolveConflict: resolveConflict ?? (async (target) => { resolved.push(target); return { outcome: 'conflict_resolved', headAfter: 'new', files: [] } }),
@@ -333,4 +333,11 @@ test('an update-branch refused for a conflict goes to resolve', async () => {
   })
   assert.deepEqual(outcome.resolved.map((target) => target.prNumber), [1])
   assert.equal(outcome.items[0].outcome, 'conflict_resolved')
+})
+
+test('a PR whose branch a plan build is working on is excluded and untouched', async () => {
+  const outcome = await sync([{ pr: pr(1) }, { pr: pr(2) }], { busyBranches: () => new Set([`${REPO}#py-1`]) })
+  assert.deepEqual(outcome.items.map((item) => item.pr_number), [2])
+  assert.ok(!outcome.fake.ran('update-branch 1 '))
+  assert.deepEqual(JSON.parse(outcome.events[0].payload).excluded, [{ ticketKey: 'PY-1', prNumber: 1, reason: 'build running' }])
 })

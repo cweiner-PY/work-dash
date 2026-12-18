@@ -34,7 +34,7 @@ function parentFirst(targets) {
   return ordered
 }
 
-export function gatherTargets(board) {
+export function gatherTargets(board, { busyBranches = new Set() } = {}) {
   const targets = []
   const excluded = []
   const seen = new Set()
@@ -48,6 +48,10 @@ export function gatherTargets(board) {
       seen.add(key)
       if (item.jira?.statusCategory === 'Done') {
         excluded.push({ ticketKey: item.key, prNumber: pr.number, reason: 'ticket done' })
+        continue
+      }
+      if (busyBranches.has(`${target.repo}#${target.head}`)) {
+        excluded.push({ ticketKey: item.key, prNumber: pr.number, reason: 'build running' })
         continue
       }
       targets.push(target)
