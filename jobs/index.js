@@ -1,15 +1,17 @@
 import { runBranchSync as defaultRunBranchSync } from './branch-sync/run.js'
+import { runPlanWatch as defaultRunPlanWatch } from './plan/index.js'
 
 export const SCHEDULES = {
   'branch-sync': { hours: [8, 11, 14, 17], days: [1, 2, 3, 4, 5] },
   'plan-watch': { everyMinutes: 15, days: [1, 2, 3, 4, 5] },
 }
 
-export function createJobs({ config, store, notifier, getBoard, run, now, dry = false, runBranchSync = defaultRunBranchSync }) {
+export function createJobs({ config, store, notifier, getBoard, run, now, dry = false, runBranchSync = defaultRunBranchSync, runPlanWatch = defaultRunPlanWatch, onQueued = () => {} }) {
   const locked = new Set()
   const watching = new Set()
   const runners = {
     'branch-sync': (job) => runBranchSync({ config, store, notifier, watching, ...job }, { run, now, getBoard, dry }),
+    'plan-watch': (job) => runPlanWatch({ config, store, getBoard, onQueued, trigger: job.trigger }),
   }
 
   function startJob(name, trigger) {

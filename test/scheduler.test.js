@@ -237,3 +237,21 @@ test('the scheduler starts an interval job when it is due', async () => {
 test('plan-watch runs every 15 minutes on weekdays', () => {
   assert.deepEqual(SCHEDULES['plan-watch'], { everyMinutes: 15, days: [1, 2, 3, 4, 5] })
 })
+
+test('plan-watch is a job that records its run', async () => {
+  const store = openStore(':memory:')
+  const watched = []
+  const jobs = createJobs({
+    config: {}, store, notifier: {}, getBoard: async () => ({}), dry: false,
+    runPlanWatch: async ({ store: given, trigger }) => {
+      watched.push(trigger)
+      const runId = given.startRun({ automation: 'plan-watch', trigger })
+      given.finishRun(runId, { status: 'ok' })
+    },
+  })
+  assert.ok(jobs.names.includes('plan-watch'))
+  assert.equal(jobs.startJob('plan-watch', 'schedule').ok, true)
+  await new Promise((done) => setImmediate(done))
+  assert.deepEqual(watched, ['schedule'])
+  assert.equal(store.lastRun('plan-watch').status, 'ok')
+})
