@@ -139,6 +139,37 @@ async function slackCheck(slack, { fetchFn }) {
   }
 }
 
+async function slackAppCheck(slack, { fetchFn }) {
+  if (!slack?.botToken) return null
+  if (!slack.appToken) {
+    return { name: 'Slack app token', ok: true, warn: true,
+      detail: 'no slack.appToken in config.json — messages send, but buttons in them do nothing. See SETUP.md (App-Level Token).' }
+  }
+  try {
+    await slackApi('apps.connections.open', {}, { token: slack.appToken, fetch: fetchFn })
+    return check('Slack app token', true, 'can open the button-click socket')
+  } catch (error) {
+    return check('Slack app token', false, `apps.connections.open said ${error.message} — regenerate the App-Level Token with connections:write`)
+  }
+}
+
+async function listenerCheck(config, { fetchFn }) {
+  if (!config.slack?.appToken) return null
+  let body
+  try {
+    const response = await fetchFn(`http://127.0.0.1:${config.port}/api/automations/state`)
+    body = await response.json()
+  } catch {
+    return { name: 'Slack button listener', ok: true, warn: true, detail: 'work-dash is not running, so its listener could not be checked.' }
+  }
+  const listener = body?.listener
+  if (!listener) {
+    return { name: 'Slack button listener', ok: true, warn: true, detail: 'the running server has no listener — restart it after setting slack.appToken.' }
+  }
+  if (listener.connected) return check('Slack button listener', true, `connected (${listener.reconnects ?? 0} reconnects)`)
+  return check('Slack button listener', false, `not connected${listener.lastError ? `: ${listener.lastError}` : ''} — check server.log`)
+}
+
 async function agentCheck({ runFn, uid }) {
   const printed = await runFn('launchctl', ['print', `gui/${uid}/${LABEL}`])
   if (printed.code === 0) return check('LaunchAgent loaded', true)
@@ -173,6 +204,10 @@ export async function automationChecks(config, {
   runFn = run, isDirFn = isDir, isFileFn = existsSync, fetchFn = fetch, agentPath = readAgentPath(), uid = process.getuid(),
 } = {}) {
   const out = [await agentCheck({ runFn, uid }), databaseCheck(config.automations.dbPath), await slackCheck(config.slack, { fetchFn })]
+  const appCheck = await slackAppCheck(config.slack, { fetchFn })
+  if (appCheck) out.push(appCheck)
+  const listener = await listenerCheck(config, { fetchFn })
+  if (listener) out.push(listener)
   for (const [repo, checkout] of Object.entries(config.automations.checkouts ?? {})) {
     out.push(await jobCheckoutCheck(repo, checkout, { runFn, isDirFn }))
   }

@@ -58,3 +58,15 @@ test('work-dash run says when the server is not running', async () => {
   const fetch = async () => { throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }) }
   await assert.rejects(requestJob('branch-sync', { port: 4200, fetch }), /not running on port 4200/)
 })
+
+test('automations state route reports the listener state', async () => {
+  const routes = new Map()
+  registerRoutes(routes, { getBoard: async () => ({ items: [] }), config: {}, automationState: () => ({ listener: { connected: true, reconnects: 0 } }) })
+  assert.deepEqual(await routes.get('GET /api/automations/state')(), { ok: true, listener: { connected: true, reconnects: 0 } })
+})
+
+test('automations state route says off when there is no state', async () => {
+  const routes = new Map()
+  registerRoutes(routes, { getBoard: async () => ({ items: [] }), config: {} })
+  assert.deepEqual(await routes.get('GET /api/automations/state')(), { ok: true, listener: null })
+})

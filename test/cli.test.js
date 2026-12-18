@@ -310,3 +310,59 @@ test('a checkout’s install tool missing from the agent PATH fails', async () =
   assert.equal(bun.ok, false)
   assert.match(bun.detail, /\/Users\/me\/\.bun\/bin/)
 })
+
+test('a Slack app token that opens a socket passes', async () => {
+  const fetchFn = async (url) => ({ json: async () => (url.endsWith('apps.connections.open') ? { ok: true, url: 'wss://x' } : { ok: true, user: 'work-dash' }) })
+  const config = { ...autoConfig, slack: { botToken: 'xoxb-1', appToken: 'xapp-1', userId: 'U1' } }
+  const app = named(await automationChecks(config, autoDeps({ fetchFn })), /Slack app token/)
+  assert.equal(app.ok, true)
+})
+
+test('a rejected Slack app token fails with Slack’s error', async () => {
+  const fetchFn = async (url) => ({ json: async () => (url.endsWith('apps.connections.open') ? { ok: false, error: 'invalid_auth' } : { ok: true }) })
+  const config = { ...autoConfig, slack: { botToken: 'xoxb-1', appToken: 'xapp-bad', userId: 'U1' } }
+  const app = named(await automationChecks(config, autoDeps({ fetchFn })), /Slack app token/)
+  assert.equal(app.ok, false)
+  assert.match(app.detail, /invalid_auth/)
+})
+
+test('no Slack app token is a note: buttons will not work', async () => {
+  const config = { ...autoConfig, slack: { botToken: 'xoxb-1', userId: 'U1' } }
+  const fetchFn = async () => ({ json: async () => ({ ok: true }) })
+  const app = named(await automationChecks(config, autoDeps({ fetchFn })), /Slack app token/)
+  assert.equal(app.ok, true)
+  assert.equal(app.warn, true)
+  assert.match(app.detail, /buttons/)
+})
+
+const withState = (state) => async (url) => {
+  if (url.includes('/api/automations/state')) {
+    if (state instanceof Error) throw state
+    return { json: async () => state }
+  }
+  return { json: async () => ({ ok: true, url: 'wss://x', user: 'work-dash' }) }
+}
+const twoWay = { ...autoConfig, port: 4210, slack: { botToken: 'xoxb-1', appToken: 'xapp-1', userId: 'U1' } }
+
+test('a connected listener passes', async () => {
+  const state = named(await automationChecks(twoWay, autoDeps({ fetchFn: withState({ ok: true, listener: { connected: true, reconnects: 2 } }) })), /listener/)
+  assert.equal(state.ok, true)
+})
+
+test('a disconnected listener fails with its last error', async () => {
+  const state = named(await automationChecks(twoWay, autoDeps({ fetchFn: withState({ ok: true, listener: { connected: false, lastError: 'invalid_auth' } }) })), /listener/)
+  assert.equal(state.ok, false)
+  assert.match(state.detail, /invalid_auth/)
+})
+
+test('a server that is not running is a note for the listener', async () => {
+  const state = named(await automationChecks(twoWay, autoDeps({ fetchFn: withState(new Error('ECONNREFUSED')) })), /listener/)
+  assert.equal(state.ok, true)
+  assert.equal(state.warn, true)
+  assert.match(state.detail, /not running/)
+})
+
+test('a server without a listener is a note', async () => {
+  const state = named(await automationChecks(twoWay, autoDeps({ fetchFn: withState({ ok: true, listener: null }) })), /listener/)
+  assert.equal(state.warn, true)
+})
