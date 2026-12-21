@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { briefMessage, questionsReply, splitReply, threadReply } from '../jobs/plan/brief.js'
+import { briefMessage, questionsReply, splitReply } from '../jobs/plan/brief.js'
 
 const fixture = (overrides = {}) => ({
   ticket: { key: 'PY-16001', title: 'Add export button to goals report' },
@@ -109,14 +109,4 @@ test('splitReply lists the PRs with subtask keys, or says one PR', () => {
 test('a very long question is cut to fit one block', () => {
   const reply = questionsReply([`Topic — ${'x'.repeat(4000)}`])
   assert.ok(reply.blocks.every((block) => block.type !== 'section' || block.text.text.length <= 3000))
-})
-
-test('threadReply builds a reply with optional buttons', () => {
-  const plain = threadReply({ text: 'Approved · 2 subtasks created' })
-  assert.equal(plain.text, 'Approved · 2 subtasks created')
-  assert.equal(plain.blocks.length, 1)
-  const withButtons = threadReply({ text: 'PR 1 of 2 ready', decisionId: 7, buttons: [{ label: 'Continue', option: 'continue', primary: true }, { label: 'Stop', option: 'stop' }] })
-  assert.deepEqual(buttons(withButtons).map((button) => [button.action_id, button.text.text, button.style]), [
-    ['decision:7:continue', 'Continue', 'primary'], ['decision:7:stop', 'Stop', undefined],
-  ])
 })

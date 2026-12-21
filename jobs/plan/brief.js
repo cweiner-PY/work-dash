@@ -1,18 +1,11 @@
+import { actions, section } from '../shared/thread.js'
+
 const SECTION_LIMIT = 2900
 const MODE_LABELS = { 'hands-off': 'Hands-off', checkpoints: 'Checkpoints', steer: 'Steer' }
 const START_MODES = ['hands-off', 'checkpoints', 'steer']
 
-const section = (text) => ({ type: 'section', text: { type: 'mrkdwn', text } })
 const context = (text) => ({ type: 'context', elements: [{ type: 'mrkdwn', text }] })
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
-
-function button(decisionId, { label, option, primary = false }) {
-  const element = { type: 'button', text: { type: 'plain_text', text: label }, action_id: `decision:${decisionId}:${option}`, value: option }
-  if (primary) element.style = 'primary'
-  return element
-}
-
-const actions = (decisionId, list) => ({ type: 'actions', elements: list.map((entry) => button(decisionId, entry)) })
 
 function prCount(split) {
   const count = Math.max(split?.length ?? 0, 1)
@@ -100,10 +93,4 @@ export function findingText(finding) {
   }
   if (where) lines.push(where)
   return clip(lines.join('\n'))
-}
-
-export function threadReply({ text, buttons = [], decisionId = null }) {
-  const blocks = [section(text)]
-  if (buttons.length) blocks.push(actions(decisionId, buttons))
-  return { text, blocks }
 }

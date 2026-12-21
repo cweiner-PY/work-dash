@@ -3,7 +3,8 @@ import { launchScript, q } from '../../actions/open.js'
 import { run as defaultRun } from '../../util/run.js'
 import { BUILD_ALLOWED_TOOLS, spawnSkill as defaultSpawnSkill } from '../claude.js'
 import { FETCH_TIMEOUT, installIfLockChanged } from '../checkout.js'
-import { findingText, threadReply } from './brief.js'
+import { findingText } from './brief.js'
+import { findingButtons, threadReply } from '../shared/thread.js'
 import { createSubtask, transitionTo } from './jira-write.js'
 import { waitForPort } from './port.js'
 import { parseShip, readShip, shipActions } from './ship.js'
@@ -129,8 +130,7 @@ export function createBuilds({ config, store, notifier }, io = {}) {
       await say(key, findingText(record), {
         subject: 'finding',
         question: JSON.stringify(record),
-        options: [`fix:${n}`, `skip:${n}`, 'open-session'],
-        buttons: [{ label: 'Fix', option: `fix:${n}`, primary: true }, { label: 'Skip', option: `skip:${n}` }, { label: 'Open session', option: 'open-session' }],
+        ...findingButtons(n),
       })
     }
   }
@@ -236,8 +236,7 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     }
     if (failure) {
       await say(key, `Finding ${findingNumber} fix didn't finish: ${failure}`, {
-        subject: 'finding', question: decision?.question ?? JSON.stringify({ n: findingNumber }), options: [`fix:${findingNumber}`, `skip:${findingNumber}`, 'open-session'],
-        buttons: [{ label: 'Fix', option: `fix:${findingNumber}`, primary: true }, { label: 'Skip', option: `skip:${findingNumber}` }, { label: 'Open session', option: 'open-session' }],
+        subject: 'finding', question: decision?.question ?? JSON.stringify({ n: findingNumber }), ...findingButtons(findingNumber),
       })
     }
     await offerShipIfClear(key)
