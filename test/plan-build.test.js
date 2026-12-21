@@ -600,3 +600,49 @@ test('skipped browser checks say how long the review step usually takes', async 
     context.cleanup()
   }
 })
+
+const RICH = {
+  n: 1, priority: 'must fix', issue: 'Raw error text can reach the admin toast.', repro: 'Reject the secret read; the toast shows the ARN.',
+  fix: 'Throw a fixed admin message and keep the raw error as cause.', precedent: 'no precedent',
+  why: 'Plan Step 3 says to leave that message as it is.', file: 'packages/hris-sync/src/api-client.ts:382',
+}
+
+test('a raised finding shows the issue, repro, fix, precedent and why it is yours', async () => {
+  const context = setup({ prs: [{ position: 1, title: 'Export' }], skills: { finisher: () => ({ ok: true, fixed: [], raised: [RICH], browser: 'done' }) } })
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    const text = textOf(context.posted.find((message) => /Finding 1/.test(textOf(message))))
+    assert.equal(text, [
+      '*Finding 1* · PR 1 · must fix',
+      '*Issue:* Raw error text can reach the admin toast.',
+      '*Repro:* Reject the secret read; the toast shows the ARN.',
+      '*Fix:* Throw a fixed admin message and keep the raw error as cause.',
+      '*Precedent:* no precedent',
+      '*Why it’s yours:* Plan Step 3 says to leave that message as it is.',
+      '`packages/hris-sync/src/api-client.ts:382`',
+    ].join('\n'))
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('the fix starts from the proposed fix and precedent, and is marked done when it finishes', async () => {
+  const context = setup({ prs: [{ position: 1, title: 'Export' }], skills: { finisher: () => ({ ok: true, fixed: [], raised: [RICH], browser: 'done' }) } })
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    const decision = context.store.pendingDecisions('PY-1').find((row) => row.subject === 'finding')
+    context.store.answerDecision(decision.id, { answer: 'fix:1', via: 'slack' })
+    assert.equal(context.store.droppedFixes().length, 1)
+    await context.builds.fix('PY-1', 1)
+    await context.builds.idle()
+    const prompt = context.spawned.at(-1).prompt
+    assert.match(prompt, /Raw error text can reach the admin toast/)
+    assert.match(prompt, /Proposed fix: Throw a fixed admin message/)
+    assert.match(prompt, /Precedent: no precedent/)
+    assert.equal(context.store.droppedFixes().length, 0)
+  } finally {
+    context.cleanup()
+  }
+})

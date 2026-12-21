@@ -2,7 +2,7 @@ import { fetchByKeys as defaultFetchByKeys } from '../../collect/jira.js'
 import { createSlackListener } from '../../slack/listener.js'
 import { run as defaultRun } from '../../util/run.js'
 import { handleAction as defaultHandleAction, reoffer } from './actions.js'
-import { briefMessage, threadReply } from './brief.js'
+import { briefMessage, findingText, threadReply } from './brief.js'
 import { removeTicketCheckout } from './checkout.js'
 import { watchTickets } from './watch.js'
 
@@ -71,6 +71,26 @@ const RECOVER = {
 }
 RECOVER['build-queued'] = { ...RECOVER.building, text: 'work-dash restarted while this build was queued. Continue starts it.' }
 
+const FIXABLE_PHASES = new Set(['ready-to-ship', 'building', 'build-queued', 'stopped', 'waiting'])
+
+async function reofferDroppedFixes({ store, notifier }) {
+  let reoffered = 0
+  for (const row of store.droppedFixes()) {
+    const ticket = store.ticket(row.ticket_key)
+    if (!ticket || !FIXABLE_PHASES.has(ticket.phase)) continue
+    const number = Number(row.answer.split(':')[1])
+    const options = [`fix:${number}`, `skip:${number}`, 'open-session']
+    const buttons = [{ label: 'Fix', option: options[0], primary: true }, { label: 'Skip', option: options[1] }, { label: 'Open session', option: 'open-session' }]
+    const text = `work-dash restarted before this fix ran. Fix it again or skip it.\n${findingText({ ...JSON.parse(row.question), n: number })}`
+    const decisionId = store.addDecision({ subject: 'finding', ticketKey: row.ticket_key, question: row.question, status: 'pending', options })
+    const posted = await post(notifier, ticket, text, { buttons, decisionId })
+    if (posted?.ts) store.setDecisionMessage(decisionId, { channel: posted.channel, ts: posted.ts })
+    store.markDecisionDone(row.id)
+    reoffered += 1
+  }
+  return reoffered
+}
+
 export async function recoverTickets({ store, notifier }) {
   const rows = store.ticketsInPhases(Object.keys(RECOVER))
   for (const row of rows) {
@@ -82,7 +102,7 @@ export async function recoverTickets({ store, notifier }) {
     const posted = await post(notifier, row, recovery.text, { buttons: recovery.buttons, decisionId })
     if (posted?.ts) store.setDecisionMessage(decisionId, { channel: posted.channel, ts: posted.ts })
   }
-  return rows.length
+  return rows.length + await reofferDroppedFixes({ store, notifier })
 }
 
 export async function runPlanWatch(

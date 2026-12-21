@@ -117,6 +117,29 @@ test('recoverTickets: planning becomes failed, building becomes stopped, each wi
   assert.match(sectionText(posted[1]), /work-dash restarted/)
 })
 
+test('recoverTickets re-offers fixes clicked before a restart that never ran', async () => {
+  const store = openStore(':memory:')
+  for (const [key, phase] of [['PY-1', 'ready-to-ship'], ['PY-2', 'handed-off']]) {
+    store.addTicket({ key, repo: 'PerformYard/PerformYard', title: key, phase })
+    store.updateTicket(key, { slackTs: `${key}.ts` })
+  }
+  const question = JSON.stringify({ n: 2, position: 1, priority: 'should fix', issue: 'Mongo error replaces the real one.', fix: 'Catch and log the write.', precedent: 'sync-job.ts:23-29', file: 'api-client.ts:366' })
+  const dropped = store.addDecision({ subject: 'finding', ticketKey: 'PY-1', question, status: 'pending', options: ['fix:2', 'skip:2', 'open-session'] })
+  store.answerDecision(dropped, { answer: 'fix:2', via: 'slack' })
+  const other = store.addDecision({ subject: 'finding', ticketKey: 'PY-2', question, status: 'pending', options: ['fix:2', 'skip:2', 'open-session'] })
+  store.answerDecision(other, { answer: 'fix:2', via: 'slack' })
+  const posted = []
+  const notifier = { post: async (message) => { posted.push(message); return { channel: 'D1', ts: '9.9' } } }
+  assert.equal(await recoverTickets({ store, notifier }), 1)
+  assert.equal(posted.length, 1)
+  assert.equal(posted[0].threadTs, 'PY-1.ts')
+  assert.match(sectionText(posted[0]), /^work-dash restarted before this fix ran\. Fix it again or skip it\.\n\*Finding 2\* · PR 1 · should fix\n\*Issue:\* Mongo error replaces the real one\./)
+  const pending = store.pendingDecisions('PY-1')
+  assert.deepEqual(pending.map((row) => [row.subject, row.options]), [['finding', ['fix:2', 'skip:2', 'open-session']]])
+  assert.equal(pending[0].question, question)
+  assert.equal(store.droppedFixes().map((row) => row.ticket_key).join(), 'PY-2')
+})
+
 import { startButtonListener } from '../jobs/plan/index.js'
 
 test('startButtonListener starts a listener when the app token is set and routes clicks', async () => {

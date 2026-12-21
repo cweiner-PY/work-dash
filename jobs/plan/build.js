@@ -3,7 +3,7 @@ import { launchScript, q } from '../../actions/open.js'
 import { run as defaultRun } from '../../util/run.js'
 import { BUILD_ALLOWED_TOOLS, spawnSkill as defaultSpawnSkill } from '../claude.js'
 import { FETCH_TIMEOUT, installIfLockChanged } from '../checkout.js'
-import { threadReply } from './brief.js'
+import { findingText, threadReply } from './brief.js'
 import { createSubtask, transitionTo } from './jira-write.js'
 import { waitForPort } from './port.js'
 import { parseShip, readShip, shipActions } from './ship.js'
@@ -125,9 +125,10 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     const already = store.db.prepare("SELECT COUNT(*) AS count FROM decisions WHERE ticket_key = ? AND subject = 'finding'").get(key).count
     for (const [index, finding] of raised.entries()) {
       const n = already + index + 1
-      await say(key, `*Finding ${n}* (PR ${position}): ${finding.finding}\n_${finding.analysis ?? ''}_${finding.file ? ` · \`${finding.file}\`` : ''}`, {
+      const record = { ...finding, n, position }
+      await say(key, findingText(record), {
         subject: 'finding',
-        question: JSON.stringify({ n, position, ...finding }),
+        question: JSON.stringify(record),
         options: [`fix:${n}`, `skip:${n}`, 'open-session'],
         buttons: [{ label: 'Fix', option: `fix:${n}`, primary: true }, { label: 'Skip', option: `skip:${n}` }, { label: 'Open session', option: 'open-session' }],
       })
@@ -212,14 +213,17 @@ export function createBuilds({ config, store, notifier }, io = {}) {
 
   async function runFix(key, findingNumber) {
     active.add(key)
-    const decision = store.db.prepare("SELECT question FROM decisions WHERE ticket_key = ? AND subject = 'finding' AND options LIKE ?").all(key, `%"fix:${findingNumber}"%`)[0]
+    const decision = store.fixAnswered(key, findingNumber)
     const finding = decision ? JSON.parse(decision.question) : null
     let failure = null
     try {
       const ticket = store.ticket(key)
       const pr = store.ticketPrs(key).find((row) => row.position === finding?.position) ?? store.ticketPrs(key).at(-1)
       await git(ticket.checkout, ['switch', pr.branch])
-      const prompt = `Fix raised finding ${findingNumber} on branch ${pr.branch}: ${finding?.finding ?? ''} (${finding?.file ?? ''}). ${finding?.analysis ?? ''} Write a failing test first, make it pass, commit, then push the branch.`
+      const details = finding?.issue
+        ? `${finding.issue} Proposed fix: ${finding.fix ?? 'none given'} Precedent: ${finding.precedent ?? 'none given'}.`
+        : `${finding?.finding ?? ''} ${finding?.analysis ?? ''}`
+      const prompt = `Fix raised finding ${findingNumber} on branch ${pr.branch} (${finding?.file ?? ''}): ${details} Write a failing test first, make it pass, commit, then push the branch.`
       const fixed = await skill(key, `fix-${findingNumber}`, ticket.checkout, prompt, { resume: ticket.session_id })
       if (fixed.result?.ok === true) await say(key, `Finding ${findingNumber} fixed and pushed to ${pr.branch}.`)
       else failure = fixed.result?.error ?? fixed.error ?? 'no result'
@@ -228,6 +232,7 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     } finally {
       active.delete(key)
       fixing.set(key, fixing.get(key) - 1)
+      if (decision) store.markDecisionDone(decision.id)
     }
     if (failure) {
       await say(key, `Finding ${findingNumber} fix didn't finish: ${failure}`, {

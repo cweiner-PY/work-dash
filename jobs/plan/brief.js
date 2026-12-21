@@ -89,6 +89,19 @@ export function splitReply(prs) {
   return { text: `PR split: ${prs.length} PRs`, blocks: chunkedSections('*PR split* (stacked)', lines) }
 }
 
+const FINDING_LABELS = [['issue', 'Issue'], ['repro', 'Repro'], ['fix', 'Fix'], ['precedent', 'Precedent'], ['why', 'Why it’s yours']]
+
+export function findingText(finding) {
+  const where = finding.file ? `\`${finding.file}\`` : null
+  if (!finding.issue) return clip(`*Finding ${finding.n}* (PR ${finding.position}): ${finding.finding ?? ''}\n_${finding.analysis ?? ''}_${where ? ` · ${where}` : ''}`)
+  const lines = [[`*Finding ${finding.n}*`, finding.position ? `PR ${finding.position}` : null, finding.priority].filter(Boolean).join(' · ')]
+  for (const [field, label] of FINDING_LABELS) {
+    if (finding[field]) lines.push(`*${label}:* ${finding[field]}`)
+  }
+  if (where) lines.push(where)
+  return clip(lines.join('\n'))
+}
+
 export function threadReply({ text, buttons = [], decisionId = null }) {
   const blocks = [section(text)]
   if (buttons.length) blocks.push(actions(decisionId, buttons))

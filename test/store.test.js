@@ -31,7 +31,7 @@ test('reopening applies no migration twice', () => {
     openStore(path, { now: fixedNow }).close()
     const store = openStore(path, { now: fixedNow })
     const rows = store.db.prepare('SELECT version FROM schema_migrations').all()
-    assert.deepEqual(rows.map((row) => row.version), [1, 2, 3, 4, 5])
+    assert.deepEqual(rows.map((row) => row.version), [1, 2, 3, 4, 5, 6])
     store.close()
   } finally {
     rmSync(dir, { recursive: true, force: true })

@@ -39,6 +39,21 @@ export function decisionsArea({ db, insert, timestamp }) {
         .all(ticketKey).map((row) => ({ ...row, options: fromJson(row.options) }))
     },
 
+    fixAnswered(ticketKey, findingNumber) {
+      const row = db.prepare("SELECT * FROM decisions WHERE ticket_key = ? AND subject = 'finding' AND status = 'answered' AND answer = ? ORDER BY id DESC LIMIT 1")
+        .get(ticketKey, toJson(`fix:${findingNumber}`))
+      return row ? { ...row, options: fromJson(row.options), answer: fromJson(row.answer) } : null
+    },
+
+    markDecisionDone(id) {
+      db.prepare('UPDATE decisions SET done_at = ? WHERE id = ?').run(timestamp(), id)
+    },
+
+    droppedFixes() {
+      return db.prepare("SELECT * FROM decisions WHERE subject = 'finding' AND status = 'answered' AND answer LIKE '\"fix:%' AND done_at IS NULL ORDER BY id")
+        .all().map((row) => ({ ...row, options: fromJson(row.options), answer: fromJson(row.answer) }))
+    },
+
     expireDecisions(ticketKey) {
       return Number(db.prepare("UPDATE decisions SET status = 'expired', token_hash = NULL WHERE ticket_key = ? AND status = 'pending'")
         .run(ticketKey).changes)
