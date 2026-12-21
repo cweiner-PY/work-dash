@@ -7,6 +7,8 @@ import { suggestMode } from './mode.js'
 import { shipTicket as defaultShipTicket } from './ship.js'
 import { ensureSubtasks, inheritSubtasks } from './subtasks.js'
 
+export const PLAN_SUBJECTS = ['plan-brief', 'plan-failed', 'not-mine', 'checkpoint', 'finding', 'ship']
+
 const REPEATABLE = new Set(['open-session', 'refresh'])
 const ALL_BRIEF_OPTIONS = ['open-session', 'refresh', 'approve', 'replan', 'start:hands-off', 'start:checkpoints', 'start:steer']
 const MODE_LABELS = { 'hands-off': 'Hands-off', checkpoints: 'Checkpoints', steer: 'Steer' }

@@ -140,46 +140,18 @@ test('recoverTickets re-offers fixes clicked before a restart that never ran', a
   assert.equal(store.droppedFixes().map((row) => row.ticket_key).join(), 'PY-2')
 })
 
-import { startButtonListener } from '../jobs/plan/index.js'
+import { registerPlanButtons } from '../jobs/plan/index.js'
+import { createActionRouter } from '../jobs/shared/listener.js'
 
-test('startButtonListener starts a listener when the app token is set and routes clicks', async () => {
-  const made = []
-  const createListener = (options) => {
-    const listener = { started: false, options, start: async () => { listener.started = true }, stop: () => {}, state: () => ({ connected: true }) }
-    made.push(listener)
-    return listener
-  }
+test('registerPlanButtons sends plan clicks to the plan handler with the builder', async () => {
   const store = openStore(':memory:')
-  const handled = []
-  const started = startButtonListener(
-    { config: { slack: { appToken: 'xapp', userId: 'U1' } }, store, notifier: {}, wakePlans: () => {}, dry: false },
-    { createListener, handleAction: async (action, deps) => { handled.push([action, deps.store === store]); return {} } },
-  )
-  assert.equal(made.length, 1)
-  assert.equal(made[0].started, true)
-  assert.equal(made[0].options.userId, 'U1')
-  await made[0].options.onAction({ decisionId: 1, option: 'approve' })
-  assert.deepEqual(handled, [[{ decisionId: 1, option: 'approve' }, true]])
-  assert.deepEqual(started.state(), { connected: true })
-})
-
-test('startButtonListener does nothing without an app token, or in a dry run', () => {
-  const createListener = () => { throw new Error('should not be made') }
-  const store = openStore(':memory:')
-  assert.equal(startButtonListener({ config: { slack: { userId: 'U1' } }, store, notifier: {}, dry: false }, { createListener }).state(), null)
-  assert.equal(startButtonListener({ config: { slack: { appToken: 'x', userId: 'U1' } }, store, notifier: {}, dry: true }, { createListener }).state(), null)
-})
-
-test('startButtonListener passes the builder to the handlers', async () => {
-  let given = null
-  const createListener = (options) => ({ options, start: async () => {}, stop: () => {}, state: () => null, ...{ fire: options.onAction } })
-  const store = openStore(':memory:')
+  const router = createActionRouter({ store })
   const builds = { start: async () => {} }
-  const made = []
-  startButtonListener(
-    { config: { slack: { appToken: 'x', userId: 'U1' } }, store, notifier: {}, builds, dry: false },
-    { createListener: (options) => { const listener = createListener(options); made.push(listener); return listener }, handleAction: async (_action, deps) => { given = deps; return {} } },
-  )
-  await made[0].options.onAction({ decisionId: 1, option: 'continue' })
-  assert.equal(given.builds, builds)
+  let given = null
+  registerPlanButtons(router, { store, builds }, { handleAction: async (action, deps) => { given = [action, deps]; return {} } })
+  const id = store.addDecision({ subject: 'checkpoint', question: 'q', status: 'pending', options: ['continue'] })
+  await router.handle({ decisionId: id, option: 'continue' })
+  assert.deepEqual(given[0], { decisionId: id, option: 'continue' })
+  assert.equal(given[1].builds, builds)
+  assert.equal(given[1].store, store)
 })

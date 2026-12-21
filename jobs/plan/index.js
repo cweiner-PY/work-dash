@@ -1,7 +1,6 @@
 import { fetchByKeys as defaultFetchByKeys } from '../../collect/jira.js'
-import { createSlackListener } from '../../slack/listener.js'
 import { run as defaultRun } from '../../util/run.js'
-import { handleAction as defaultHandleAction, reoffer } from './actions.js'
+import { handleAction as defaultHandleAction, PLAN_SUBJECTS, reoffer } from './actions.js'
 import { briefMessage, findingText } from './brief.js'
 import { threadReply } from '../shared/thread.js'
 import { removeTicketCheckout } from './checkout.js'
@@ -119,16 +118,6 @@ export async function runPlanWatch(
   }
 }
 
-export function startButtonListener(
-  { config, store, notifier, wakePlans, builds = null, dry },
-  { createListener = createSlackListener, handleAction = defaultHandleAction } = {},
-) {
-  if (dry || !config.slack?.appToken || !config.slack?.userId) return { state: () => null, stop: () => {} }
-  const listener = createListener({
-    appToken: config.slack.appToken,
-    userId: config.slack.userId,
-    onAction: (action) => handleAction(action, { config, store, notifier, wakePlans, builds }),
-  })
-  listener.start()
-  return { state: () => listener.state(), stop: () => listener.stop() }
+export function registerPlanButtons(router, deps, { handleAction = defaultHandleAction } = {}) {
+  router.register(PLAN_SUBJECTS, (action) => handleAction(action, deps))
 }

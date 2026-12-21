@@ -14,7 +14,8 @@ import { existsSync } from 'node:fs'
 import { openStore } from './store/db.js'
 import { createNotifier } from './notify/index.js'
 import { createJobGate, createJobs, SCHEDULES } from './jobs/index.js'
-import { recoverTickets, startButtonListener } from './jobs/plan/index.js'
+import { recoverTickets, registerPlanButtons } from './jobs/plan/index.js'
+import { createActionRouter, startButtonListener } from './jobs/shared/listener.js'
 import { ticketPhases } from './jobs/plan/phase.js'
 import { BUILD_STEPS } from './jobs/plan/build.js'
 import { createScheduler, recoverInterrupted } from './jobs/scheduler.js'
@@ -127,7 +128,9 @@ async function startAutomations() {
     if (interrupted) console.warn(`marked ${interrupted} interrupted run(s) or ticket(s) failed`)
     const jobs = createJobs({ config, store, notifier, getBoard: board, run, now: () => new Date(), dry })
     jobGate.open(jobs)
-    buttons = startButtonListener({ config, store, notifier, wakePlans: () => jobs.planQueue.wake(), builds: jobs.builds, dry })
+    const router = createActionRouter({ store })
+    registerPlanButtons(router, { config, store, notifier, wakePlans: () => jobs.planQueue.wake(), builds: jobs.builds })
+    buttons = startButtonListener({ config, router, dry })
     jobs.planQueue.wake()
     createScheduler({
       jobs: jobs.names.map((name) => ({ name, ...SCHEDULES[name], start: (trigger) => jobs.startJob(name, trigger) })),
