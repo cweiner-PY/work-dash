@@ -4,6 +4,7 @@ import { run as defaultRun } from '../../util/run.js'
 import { BUILD_ALLOWED_TOOLS, spawnSkill as defaultSpawnSkill } from '../claude.js'
 import { FETCH_TIMEOUT, installIfLockChanged } from '../checkout.js'
 import { findingText } from './brief.js'
+import { fixPrompt, runFix as runFixSession } from '../shared/fix.js'
 import { findingButtons, threadReply } from '../shared/thread.js'
 import { createSubtask, transitionTo } from './jira-write.js'
 import { waitForPort } from './port.js'
@@ -219,14 +220,16 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     try {
       const ticket = store.ticket(key)
       const pr = store.ticketPrs(key).find((row) => row.position === finding?.position) ?? store.ticketPrs(key).at(-1)
-      await git(ticket.checkout, ['switch', pr.branch])
       const details = finding?.issue
         ? `${finding.issue} Proposed fix: ${finding.fix ?? 'none given'} Precedent: ${finding.precedent ?? 'none given'}.`
         : `${finding?.finding ?? ''} ${finding?.analysis ?? ''}`
-      const prompt = `Fix raised finding ${findingNumber} on branch ${pr.branch} (${finding?.file ?? ''}): ${details} Write a failing test first, make it pass, commit, then push the branch. The last line of your output is exactly one result line, plain text, no code fence: WD_RESULT {"ok":true,"commit":"<sha>"} when it's pushed, or WD_RESULT {"ok":false,"error":"<one line>"} if you couldn't fix it.`
-      const fixed = await skill(key, `fix-${findingNumber}`, ticket.checkout, prompt, { resume: ticket.session_id })
-      if (fixed.result?.ok === true) await say(key, `Finding ${findingNumber} fixed and pushed to ${pr.branch}.`)
-      else failure = fixed.result?.error ?? fixed.error ?? 'no result'
+      const prompt = fixPrompt({ what: `raised finding ${findingNumber}`, branch: pr.branch, file: finding?.file ?? '', details })
+      const fixed = await runFixSession(
+        { checkout: ticket.checkout, branch: pr.branch, prompt, resume: ticket.session_id },
+        { git, spawn: (fixText, extra) => skill(key, `fix-${findingNumber}`, ticket.checkout, fixText, extra) },
+      )
+      if (fixed.ok) await say(key, `Finding ${findingNumber} fixed and pushed to ${pr.branch}.`)
+      else failure = fixed.error
     } catch (error) {
       failure = error.message
     } finally {
