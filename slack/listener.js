@@ -2,6 +2,9 @@ import { slackApi } from '../notify/slack.js'
 
 const FIRST_BACKOFF_MS = 1000
 const MAX_BACKOFF_MS = 60_000
+const WATCH_EVERY_MS = 30_000
+const SLEPT_AFTER_MS = 90_000
+const QUIET_LIMIT_MS = 10 * 60_000
 const ACTION_PATTERN = /^decision:(\d+):(.+)$/
 
 export function parseAction(envelope) {
@@ -21,12 +24,18 @@ export function parseAction(envelope) {
 
 export function createSlackListener(
   { appToken, userId, onAction },
-  { fetch = globalThis.fetch, WebSocket = globalThis.WebSocket, setTimeout = globalThis.setTimeout, clearTimeout = globalThis.clearTimeout } = {},
+  {
+    fetch = globalThis.fetch, WebSocket = globalThis.WebSocket, setTimeout = globalThis.setTimeout, clearTimeout = globalThis.clearTimeout,
+    setInterval = globalThis.setInterval, clearInterval = globalThis.clearInterval, now = Date.now,
+  } = {},
 ) {
   let socket = null
   let stopped = false
   let backoff = FIRST_BACKOFF_MS
   let retryTimer = null
+  let watchTimer = null
+  let lastTick = 0
+  let lastHeard = 0
   const status = { connected: false, lastConnectedAt: null, reconnects: 0, lastError: null }
 
   function scheduleReconnect() {
@@ -49,7 +58,24 @@ export function createSlackListener(
     })
   }
 
+  function dropSocket() {
+    const old = socket
+    socket = null
+    status.connected = false
+    old?.close?.()
+    scheduleReconnect()
+  }
+
+  function watch() {
+    const current = now()
+    const slept = current - lastTick > SLEPT_AFTER_MS
+    lastTick = current
+    if (!socket) return
+    if (slept || current - lastHeard > QUIET_LIMIT_MS) dropSocket()
+  }
+
   async function handle(message) {
+    lastHeard = now()
     if (message.envelope_id) socket?.send(JSON.stringify({ envelope_id: message.envelope_id }))
     if (message.type === 'hello') {
       status.connected = true
@@ -58,11 +84,7 @@ export function createSlackListener(
       return
     }
     if (message.type === 'disconnect') {
-      status.connected = false
-      const old = socket
-      socket = null
-      old?.close?.()
-      scheduleReconnect()
+      dropSocket()
       return
     }
     const action = parseAction(message)
@@ -86,8 +108,16 @@ export function createSlackListener(
       scheduleReconnect()
       return
     }
-    const opened = new WebSocket(url)
+    let opened
+    try {
+      opened = new WebSocket(url)
+    } catch (error) {
+      status.lastError = error.message
+      scheduleReconnect()
+      return
+    }
     socket = opened
+    lastHeard = now()
     opened.addEventListener('message', (event) => {
       let message
       try {
@@ -107,11 +137,20 @@ export function createSlackListener(
   }
 
   return {
-    start: connect,
+    start() {
+      if (!watchTimer) {
+        lastTick = now()
+        watchTimer = setInterval(watch, WATCH_EVERY_MS)
+        watchTimer?.unref?.()
+      }
+      return connect()
+    },
     stop() {
       stopped = true
       if (retryTimer) clearTimeout(retryTimer)
       retryTimer = null
+      if (watchTimer) clearInterval(watchTimer)
+      watchTimer = null
       const old = socket
       socket = null
       status.connected = false

@@ -158,6 +158,7 @@ test('plan tools can run skills and read Jira but never write it or push', () =>
   assert.ok(PLAN_ALLOWED_TOOLS.includes('Skill'))
   assert.ok(PLAN_ALLOWED_TOOLS.includes('mcp__plugin_atlassian_atlassian__getJiraIssue'))
   assert.ok(!PLAN_ALLOWED_TOOLS.some((tool) => /push/.test(tool)))
+  assert.ok(!PLAN_ALLOWED_TOOLS.some((tool) => /gh api/.test(tool)))
 })
 
 test('build tools can push and open PRs but never write Jira', () => {

@@ -16,12 +16,20 @@ async function itemsByKey(rows, board, fetchByKeys, config) {
   return found
 }
 
-export async function watchTickets({ config, store, getBoard, fetchByKeys, onQueued, standDown }) {
+export async function watchTickets({ config, store, getBoard, fetchByKeys, onQueued, standDown, comeBack }) {
   const board = await getBoard()
   const me = { myAccountId: config.myAccountId }
   const queued = []
+  const returned = []
   for (const item of board.items ?? []) {
-    if (!item.key || store.ticket(item.key) || !qualifies(item, me)) continue
+    if (!item.key || !qualifies(item, me)) continue
+    const existing = store.ticket(item.key)
+    if (existing?.phase === 'stood-down' && comeBack) {
+      await comeBack(item.key)
+      returned.push(item.key)
+      continue
+    }
+    if (existing) continue
     let repo
     try {
       repo = repoForKey(item.key, config)
@@ -35,8 +43,8 @@ export async function watchTickets({ config, store, getBoard, fetchByKeys, onQue
   }
 
   const stoodDown = []
-  if (board.sources?.jira?.ok === false) return { queued, stoodDown }
-  const rows = store.ticketsInPhases(WATCHED_PHASES).filter((row) => !queued.includes(row.key))
+  if (board.sources?.jira?.ok === false) return { queued, stoodDown, returned }
+  const rows = store.ticketsInPhases(WATCHED_PHASES).filter((row) => !queued.includes(row.key) && !returned.includes(row.key))
   const items = await itemsByKey(rows, board, fetchByKeys, config)
   for (const row of rows) {
     const reason = standDownReason(row, items.get(row.key) ?? null, me)
@@ -44,5 +52,5 @@ export async function watchTickets({ config, store, getBoard, fetchByKeys, onQue
     await standDown(row.key, reason)
     stoodDown.push(row.key)
   }
-  return { queued, stoodDown }
+  return { queued, stoodDown, returned }
 }

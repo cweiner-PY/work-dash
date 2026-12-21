@@ -187,3 +187,62 @@ test('a handler that throws tells the user privately', async () => {
   const reply = fetched.find((call) => call.url === 'https://hooks.slack.com/actions/1')
   assert.equal(reply.body.text, 'Something went wrong: boom')
 })
+
+function clockHarness() {
+  FakeSocket.made = []
+  const timers = []
+  const intervals = []
+  const clock = { now: 0 }
+  const fetch = async (url) => ({ json: async () => ({ ok: true, url: `wss://socket/${url}` }) })
+  const listener = createSlackListener(
+    { appToken: 'xapp-1', userId: 'U1', onAction: async () => ({}) },
+    {
+      fetch, WebSocket: FakeSocket, now: () => clock.now,
+      setTimeout: (callback, ms) => { timers.push({ callback, ms }); return timers.length }, clearTimeout: () => {},
+      setInterval: (callback, ms) => { intervals.push({ callback, ms }); return intervals.length }, clearInterval: () => {},
+    },
+  )
+  const tick = (ms) => {
+    clock.now += ms
+    for (const interval of intervals) interval.callback()
+  }
+  return { listener, timers, intervals, tick, sockets: () => FakeSocket.made }
+}
+
+test('waking from sleep drops the old socket and reconnects', async () => {
+  const { listener, timers, tick, sockets } = clockHarness()
+  await listener.start()
+  sockets()[0].receive({ type: 'hello' })
+  tick(30_000)
+  assert.equal(timers.length, 0)
+  tick(5 * 60_000)
+  assert.equal(listener.state().connected, false)
+  assert.equal(timers.length, 1)
+  await timers[0].callback()
+  assert.equal(sockets().length, 2)
+})
+
+test('a socket quiet for ten minutes is replaced', async () => {
+  const { listener, timers, tick, sockets } = clockHarness()
+  await listener.start()
+  sockets()[0].receive({ type: 'hello' })
+  for (let minute = 0; minute < 19; minute++) tick(30_000)
+  assert.equal(timers.length, 0)
+  tick(30_000)
+  tick(30_000)
+  assert.equal(timers.length, 1)
+  await timers[0].callback()
+  assert.equal(sockets().length, 2)
+})
+
+test('a WebSocket that throws on open retries with backoff', async () => {
+  const timers = []
+  const fetch = async () => ({ json: async () => ({ ok: true, url: 'wss://socket/1' }) })
+  const listener = createSlackListener(
+    { appToken: 'xapp-1', userId: 'U1', onAction: async () => ({}) },
+    { fetch, WebSocket: class { constructor() { throw new Error('bad url') } }, setTimeout: (callback, ms) => { timers.push({ callback, ms }); return 1 }, clearTimeout: () => {} },
+  )
+  await listener.start()
+  assert.deepEqual(timers.map((timer) => timer.ms), [1000])
+  assert.equal(listener.state().lastError, 'bad url')
+})

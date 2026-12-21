@@ -210,6 +210,16 @@ test('refresh re-reads plan.md, edits the brief and re-posts the questions', asy
   }
 })
 
+test('refresh after approve keeps the subtasks already created', async () => {
+  const context = setup({ prs: [{ position: 1, title: 'A', subtaskKey: 'PY-11' }, { position: 2, title: 'B', subtaskKey: 'PY-12' }], phase: 'approved' })
+  try {
+    await handleAction(click(context.decisionId, 'refresh'), context.deps)
+    assert.deepEqual(context.store.ticketPrs('PY-1').map((pr) => pr.subtask_key), ['PY-11', 'PY-12'])
+  } finally {
+    context.cleanup()
+  }
+})
+
 test('replan moves the plan aside, queues the ticket and wakes the planner', async () => {
   const context = setup()
   try {
@@ -252,6 +262,20 @@ test('a start button answers the brief, clears its buttons and starts the build 
     assert.deepEqual(actionIdsOf(context.updated[0]), [])
     assert.match(textOf(context.updated[0]), /Building · Checkpoints/)
     assert.deepEqual(await handleAction(click(context.decisionId, 'start:checkpoints'), context.deps), { ephemeral: 'Already handled.' })
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('a start that fails brings the brief buttons back', async () => {
+  const context = setup({ phase: 'approved' })
+  const calls = withBuilds(context)
+  context.deps.builds.start = async (key, mode) => { calls.push(['start', key, mode]); return { ok: false } }
+  context.store.db.prepare("UPDATE decisions SET options = '[\"open-session\",\"start:hands-off\"]' WHERE id = ?").run(context.decisionId)
+  try {
+    await handleAction(click(context.decisionId, 'start:hands-off'), context.deps)
+    assert.ok(actionIdsOf(context.updated.at(-1)).some((id) => id.endsWith(':start:hands-off')))
+    assert.equal(context.store.pendingDecisions('PY-1').filter((row) => row.subject === 'plan-brief').length, 1)
   } finally {
     context.cleanup()
   }

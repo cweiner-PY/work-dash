@@ -26,6 +26,7 @@ test('normalizes a raw issue', () => {
     status: 'Ready To Test',
     statusCategory: 'In Progress',
     issuetype: 'Bug',
+    subtask: false,
     priority: 'P2-Medium',
     assignee: 'Colt Weiner',
     assigneeAccountId: 'deadbeefdeadbeefdeadbeef',
@@ -36,6 +37,11 @@ test('normalizes a raw issue', () => {
     uiReview: null,
     url: 'https://performyard.atlassian.net/browse/PY-13751',
   })
+})
+
+test('normalizeIssue marks subtasks from the issue type', () => {
+  const n = normalizeIssue({ key: 'PY-2', fields: { ...raw.fields, issuetype: { name: 'Bug Sub-task', subtask: true } } }, config.jiraSite)
+  assert.equal(n.subtask, true)
 })
 
 test('tolerates null assignee and null priority', () => {

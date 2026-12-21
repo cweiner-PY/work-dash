@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { qualifies, repoForKey, standDownReason } from '../jobs/plan/gate.js'
 
 const me = { myAccountId: 'me' }
-const item = (jira) => ({ key: 'PY-1', jira: { assigneeAccountId: 'me', activeSprint: 'S1', statusCategory: 'To Do', status: 'TO DO', ...jira } })
+const item = (jira) => ({ key: 'PY-1', jira: { assigneeAccountId: 'me', activeSprint: 'S1', sprintFieldPresent: true, statusCategory: 'To Do', status: 'TO DO', ...jira } })
 
 test('qualifies: assigned to me, active sprint, To Do', () => {
   assert.equal(qualifies(item({}), me), true)
@@ -43,4 +43,12 @@ test('repoForKey maps the project prefix', () => {
   assert.equal(repoForKey('PY-15684', config), 'PerformYard/PerformYard')
   assert.equal(repoForKey('LOGAN-12', config), 'PerformYard/Logan')
   assert.throws(() => repoForKey('ABC-1', config), /no repo configured for ABC/)
+})
+
+test('qualifies: a subtask never qualifies, even assigned to me in To Do', () => {
+  assert.equal(qualifies(item({ subtask: true }), me), false)
+})
+
+test('standDownReason: a missing sprint field never reads as leaving the sprint', () => {
+  assert.equal(standDownReason({ phase: 'planned' }, item({ activeSprint: null, sprintFieldPresent: false }), me), null)
 })

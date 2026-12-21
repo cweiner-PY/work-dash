@@ -7,6 +7,7 @@ import { PLAN_ALLOWED_TOOLS, spawnSkill as defaultSpawnSkill } from '../claude.j
 import { briefMessage, questionsReply, splitReply, threadReply } from './brief.js'
 import { ensureTicketCheckout } from './checkout.js'
 import { suggestMode } from './mode.js'
+import { inheritSubtasks } from './subtasks.js'
 import { fetchTicketFile, ticketFolderName } from './ticket-file.js'
 
 const LOGAN_REPO = 'PerformYard/Logan'
@@ -149,19 +150,10 @@ export async function planTicket(key, { config, store, notifier }, io = {}) {
     const path = join(docsDir, file)
     store.addArtifact({ runId, ticketKey: key, kind, path, sha256: sha256Of(path), supersedesId: store.lastArtifact(key, kind)?.id ?? null })
   }
-  const previous = store.ticketPrs(key)
-  const planned = facts.split.length
-    ? facts.split.map((entry) => ({ position: entry.position, title: entry.title, subtaskKey: entry.subtaskKey ?? null }))
-    : [{ position: 1, title, subtaskKey: null }]
-  const named = new Set(planned.map((entry) => entry.subtaskKey).filter(Boolean))
-  for (const entry of planned) {
-    const inherited = previous.find((row) => row.position === entry.position)?.subtask_key
-    if (!entry.subtaskKey && inherited && !named.has(inherited)) {
-      entry.subtaskKey = inherited
-      named.add(inherited)
-    }
-  }
-  const unneeded = previous.map((row) => row.subtask_key).filter((subtask) => subtask && !named.has(subtask))
+  const { planned, unneeded } = inheritSubtasks(
+    facts.split.length ? facts.split.map((entry) => ({ position: entry.position, title: entry.title, subtaskKey: entry.subtaskKey })) : [{ position: 1, title }],
+    store.ticketPrs(key),
+  )
   store.setTicketPrs(key, planned)
 
   const suggestion = suggestMode(facts, { smallSteps: config.automations.plan.smallSteps })

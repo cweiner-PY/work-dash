@@ -4,7 +4,7 @@ import { launchScript, q } from '../../actions/open.js'
 import { briefMessage, questionsReply, threadReply } from './brief.js'
 import { suggestMode } from './mode.js'
 import { shipTicket as defaultShipTicket } from './ship.js'
-import { ensureSubtasks } from './subtasks.js'
+import { ensureSubtasks, inheritSubtasks } from './subtasks.js'
 
 const REPEATABLE = new Set(['open-session', 'refresh'])
 const ALL_BRIEF_OPTIONS = ['open-session', 'refresh', 'approve', 'replan', 'start:hands-off', 'start:checkpoints', 'start:steer']
@@ -45,7 +45,7 @@ function briefOptions(phase) {
   return phase === 'approved' ? ALL_BRIEF_OPTIONS.filter((option) => option !== 'approve') : ALL_BRIEF_OPTIONS
 }
 
-async function reoffer(key, phase, { store, config, notifier }, { withButtons = true } = {}) {
+export async function reoffer(key, phase, { store, config, notifier }, { withButtons = true } = {}) {
   const ticket = store.ticket(key)
   const brief = store.ticketBrief(key) ?? { facts: { steps: 0 }, changes: [], openQuestions: [], suggestion: null }
   store.expireDecisions(key)
@@ -101,7 +101,7 @@ async function refresh(key, deps) {
   if (!ticket.docs_dir || !existsSync(planPath)) return { ephemeral: 'No plan.md to read.' }
   const facts = planFacts(readFileSync(planPath, 'utf8'))
   const previous = store.ticketBrief(key) ?? {}
-  if (facts.split.length) store.setTicketPrs(key, facts.split)
+  if (facts.split.length) store.setTicketPrs(key, inheritSubtasks(facts.split, store.ticketPrs(key)).planned)
   const merged = { ...previous.facts, steps: facts.steps, openQuestions: facts.openQuestions }
   const suggestion = suggestMode({ ...merged, touches: previous.facts?.touches ?? {} }, { smallSteps: config.automations.plan.smallSteps })
   store.updateTicket(key, {
@@ -150,7 +150,8 @@ async function startBuild(key, mode, deps) {
     })
     await notifier.update({ channel: ticket.slack_channel, ts: ticket.slack_ts, ...message })
   }
-  await deps.builds.start(key, mode)
+  const started = await deps.builds.start(key, mode)
+  if (started?.ok === false) await reoffer(key, ticket.phase, deps)
   return {}
 }
 

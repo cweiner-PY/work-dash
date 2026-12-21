@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { openStore } from '../store/db.js'
-import { defaultStandDown, recoverTickets, runPlanWatch } from '../jobs/plan/index.js'
+import { defaultComeBack, defaultStandDown, recoverTickets, runPlanWatch } from '../jobs/plan/index.js'
 
 const config = { myAccountId: 'me', automations: { plan: { repos: { PY: 'PerformYard/PerformYard' } } } }
 const item = { key: 'PY-1', title: 'T', jira: { assigneeAccountId: 'me', activeSprint: 'S1', statusCategory: 'To Do' } }
@@ -12,7 +12,7 @@ test('runPlanWatch records an ok run with what it queued', async () => {
   await runPlanWatch({ config, store, trigger: 'schedule', getBoard: async () => ({ items: [item], sources: { jira: { ok: true } } }), onQueued: (key) => queued.push(key) }, { fetchByKeys: async () => [] })
   const run = store.lastRun('plan-watch')
   assert.equal(run.status, 'ok')
-  assert.deepEqual(run.summary, { queued: ['PY-1'], stoodDown: [] })
+  assert.deepEqual(run.summary, { queued: ['PY-1'], stoodDown: [], returned: [] })
   assert.deepEqual(queued, ['PY-1'])
 })
 
@@ -39,7 +39,7 @@ function standDownContext(phase) {
     removeCheckout: async (key) => { removed.push(key) },
   }
   const watch = (jira) => runPlanWatch(
-    { config, store, trigger: 'schedule', onQueued: () => {}, standDown: defaultStandDown(deps), getBoard: async () => ({ items: [{ key: 'PY-2', title: 't', jira: { assigneeAccountId: 'me', activeSprint: 'S1', ...jira } }], sources: { jira: { ok: true } } }) },
+    { config, store, trigger: 'schedule', onQueued: () => {}, standDown: defaultStandDown(deps), comeBack: defaultComeBack(deps), getBoard: async () => ({ items: [{ key: 'PY-2', title: 't', jira: { assigneeAccountId: 'me', activeSprint: 'S1', sprintFieldPresent: true, ...jira } }], sources: { jira: { ok: true } } }) },
     { fetchByKeys: async () => [] },
   )
   return { store, posted, updated, removed, stopped, watch }
@@ -84,6 +84,17 @@ test('done during a build: the build is stopped and cleanup waits for the next p
   assert.deepEqual(context.stopped, ['PY-2'])
   assert.deepEqual(context.removed, [])
   assert.equal(context.store.ticket('PY-2').phase, 'building')
+})
+
+test('a stood-down ticket back in the sprint and assigned gets its brief and buttons again', async () => {
+  const context = standDownContext('stood-down')
+  await context.watch({ statusCategory: 'To Do' })
+  assert.equal(context.store.ticket('PY-2').phase, 'planned')
+  assert.equal(context.store.ticket('PY-2').error, null)
+  const actionIds = context.updated[0].blocks.filter((block) => block.type === 'actions').flatMap((block) => block.elements.map((element) => element.action_id))
+  assert.ok(actionIds.some((id) => id.endsWith(':approve')))
+  assert.match(sectionText(context.posted[0]), /back in the sprint/)
+  assert.equal(context.store.lastRun('plan-watch').summary.returned.length, 1)
 })
 
 test('recoverTickets: planning becomes failed, building becomes stopped, each with a thread reply', async () => {

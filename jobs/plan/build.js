@@ -29,6 +29,7 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     install = installIfLockChanged,
   } = io
   const stopRequested = new Set()
+  const fixing = new Map()
   let chain = Promise.resolve()
   let running = null
 
@@ -111,6 +112,7 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     const work = await skill(key, `pr${pr.position}-work`, dir, `/ticket-planner ${key} --unattended --work ${pr.position}`)
     if (work.sessionId) store.updateTicket(key, { sessionId: work.sessionId })
     if (work.result?.ok !== true) return { ok: false, step: work.result?.failedStep ?? 'work', error: work.result?.error ?? work.error ?? 'no result' }
+    if (stopRequested.has(key)) return { ok: false, stopped: true }
 
     const portFree = await waitForPort(APP_PORT, { run, sleep, minutes: plan.portWaitMinutes ?? 30 })
     if (!portFree) await say(key, `PR ${pr.position}: browser checks skipped: ${APP_PORT} busy for ${plan.portWaitMinutes ?? 30} minutes.`)
@@ -118,6 +120,7 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     const finished = await skill(key, `pr${pr.position}-finisher`, dir, finisherPrompt)
     if (finished.result?.ok !== true) return { ok: false, step: 'ticket-finisher', error: finished.result?.failed ?? finished.result?.error ?? finished.error ?? 'no result' }
     if (finished.result.raised?.length) await raiseFindings(key, pr.position, finished.result.raised)
+    if (stopRequested.has(key)) return { ok: false, stopped: true }
 
     const title = `${pr.subtask_key ?? key} ${pr.title}`
     const opened = await skill(key, `pr${pr.position}-open`, dir, `/open-pr --unattended --base ${base} --title "${title.replaceAll('"', "'")}" --docs ${ticket.docs_dir}`)
@@ -131,6 +134,7 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     if (ticket.phase !== 'ready-to-ship') return
     const pending = store.pendingDecisions(key)
     if (pending.some((row) => row.subject === 'finding' || row.subject === 'ship')) return
+    if ((fixing.get(key) ?? 0) > 0) return
     const prs = store.ticketPrs(key)
     let drafts
     try {
@@ -151,11 +155,41 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     const top = store.ticketPrs(key).at(-1)
     const tested = await skill(key, 'test-ticket', ticket.checkout, `/test-ticket ${key} --unattended --docs ${ticket.docs_dir} --base origin/master`)
     if (tested.result?.ok !== true) await say(key, `Testing notes weren't drafted: ${tested.result?.error ?? tested.error ?? 'no result'}. Write them by hand before Ship it.`)
+    if (stopRequested.has(key)) return stopNow(key)
     if (store.ticketBrief(key)?.facts?.kind === 'bug') {
       const noted = await skill(key, 'bug-notes', ticket.checkout, `/bug-notes ${key} --unattended --docs ${ticket.docs_dir}`)
       if (noted.result?.ok !== true) await say(key, `Bug notes weren't drafted: ${noted.result?.error ?? noted.error ?? 'no result'}.`)
+      if (stopRequested.has(key)) return stopNow(key)
     }
     store.updateTicket(key, { phase: 'ready-to-ship', sessionBranch: top?.branch ?? null })
+    await offerShipIfClear(key)
+  }
+
+  async function runFix(key, findingNumber) {
+    running = key
+    const decision = store.db.prepare("SELECT question FROM decisions WHERE ticket_key = ? AND subject = 'finding' AND options LIKE ?").all(key, `%"fix:${findingNumber}"%`)[0]
+    const finding = decision ? JSON.parse(decision.question) : null
+    let failure = null
+    try {
+      const ticket = store.ticket(key)
+      const pr = store.ticketPrs(key).find((row) => row.position === finding?.position) ?? store.ticketPrs(key).at(-1)
+      await git(ticket.checkout, ['switch', pr.branch])
+      const prompt = `Fix raised finding ${findingNumber} on branch ${pr.branch}: ${finding?.finding ?? ''} (${finding?.file ?? ''}). ${finding?.analysis ?? ''} Write a failing test first, make it pass, commit, then push the branch.`
+      const fixed = await skill(key, `fix-${findingNumber}`, ticket.checkout, prompt, { resume: ticket.session_id })
+      if (fixed.result?.ok === true) await say(key, `Finding ${findingNumber} fixed and pushed to ${pr.branch}.`)
+      else failure = fixed.result?.error ?? fixed.error ?? 'no result'
+    } catch (error) {
+      failure = error.message
+    } finally {
+      running = null
+      fixing.set(key, fixing.get(key) - 1)
+    }
+    if (failure) {
+      await say(key, `Finding ${findingNumber} fix didn't finish: ${failure}`, {
+        subject: 'finding', question: decision?.question ?? JSON.stringify({ n: findingNumber }), options: [`fix:${findingNumber}`, `skip:${findingNumber}`, 'open-session'],
+        buttons: [{ label: 'Fix', option: `fix:${findingNumber}`, primary: true }, { label: 'Skip', option: `skip:${findingNumber}` }, { label: 'Open session', option: 'open-session' }],
+      })
+    }
     await offerShipIfClear(key)
   }
 
@@ -170,7 +204,8 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     })
   }
 
-  async function runBuild(key) {
+  async function runBuild(key, { queued = false } = {}) {
+    if (queued && store.ticket(key)?.phase !== 'build-queued') return
     running = key
     store.updateTicket(key, { phase: 'building', error: null })
     try {
@@ -179,6 +214,10 @@ export function createBuilds({ config, store, notifier }, io = {}) {
         const next = prs.find((pr) => pr.state !== 'opened')
         if (!next) return await finish(key)
         const built = await buildPr(key, next, prs)
+        if (built.stopped) {
+          store.updateTicketPr(key, next.position, { state: 'stopped' })
+          return await stopNow(key)
+        }
         if (!built.ok) {
           store.updateTicketPr(key, next.position, { state: 'failed' })
           store.updateTicket(key, { phase: 'stopped', error: `${built.step}: ${built.error}` })
@@ -208,6 +247,7 @@ export function createBuilds({ config, store, notifier }, io = {}) {
       })
     } finally {
       running = null
+      stopRequested.delete(key)
     }
   }
 
@@ -215,7 +255,7 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     if (running) {
       store.updateTicket(key, { phase: 'build-queued' })
       const queued = say(key, `Queued behind ${running}. The build starts when that one finishes or pauses.`)
-      chain = chain.then(() => queued).then(() => runBuild(key))
+      chain = chain.then(() => queued).then(() => runBuild(key, { queued: true }))
       return queued
     }
     chain = chain.then(() => runBuild(key))
@@ -249,7 +289,12 @@ export function createBuilds({ config, store, notifier }, io = {}) {
       }
       store.updateTicket(key, { mode })
       if (mode === 'steer') {
-        await steer(key)
+        try {
+          await steer(key)
+        } catch (error) {
+          await say(key, `Steer failed: ${error.message}`)
+          return { ok: false }
+        }
         return { ok: true }
       }
       await enqueue(key)
@@ -269,16 +314,11 @@ export function createBuilds({ config, store, notifier }, io = {}) {
       await stopNow(key)
     },
 
-    async fix(key, n) {
-      const finding = store.db.prepare("SELECT question FROM decisions WHERE ticket_key = ? AND subject = 'finding' AND options LIKE ?").all(key, `%"fix:${n}"%`)
-        .map((row) => JSON.parse(row.question))[0]
-      const ticket = store.ticket(key)
-      const pr = store.ticketPrs(key).find((row) => row.position === finding?.position) ?? store.ticketPrs(key).at(-1)
-      await git(ticket.checkout, ['switch', pr.branch])
-      const prompt = `Fix raised finding ${n} on branch ${pr.branch}: ${finding?.finding ?? ''} (${finding?.file ?? ''}). ${finding?.analysis ?? ''} Write a failing test first, make it pass, commit, then push the branch.`
-      const fixed = await skill(key, `fix-${n}`, ticket.checkout, prompt, { resume: ticket.session_id })
-      await say(key, fixed.result?.ok === false || fixed.error ? `Finding ${n} fix didn't finish: ${fixed.result?.error ?? fixed.error}` : `Finding ${n} fixed and pushed to ${pr.branch}.`)
-      await offerShipIfClear(key)
+    async fix(key, findingNumber) {
+      fixing.set(key, (fixing.get(key) ?? 0) + 1)
+      const waiting = Boolean(running)
+      chain = chain.then(() => runFix(key, findingNumber))
+      if (waiting) await say(key, `Finding ${findingNumber}: the fix starts when the current build finishes.`)
     },
 
     async findingAnswered(key) {

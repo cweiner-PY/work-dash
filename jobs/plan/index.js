@@ -1,7 +1,7 @@
 import { fetchByKeys as defaultFetchByKeys } from '../../collect/jira.js'
 import { createSlackListener } from '../../slack/listener.js'
 import { run as defaultRun } from '../../util/run.js'
-import { handleAction as defaultHandleAction } from './actions.js'
+import { handleAction as defaultHandleAction, reoffer } from './actions.js'
 import { briefMessage, threadReply } from './brief.js'
 import { removeTicketCheckout } from './checkout.js'
 import { watchTickets } from './watch.js'
@@ -56,6 +56,15 @@ export function defaultStandDown(deps) {
   }
 }
 
+export function defaultComeBack(deps) {
+  const { store, notifier } = deps
+  return async (key) => {
+    store.updateTicket(key, { phase: 'planned', error: null })
+    await reoffer(key, 'planned', deps)
+    await post(notifier, store.ticket(key), 'This ticket is back in the sprint and assigned to you, so its plan is offered again. Re-plan if it has gone stale.')
+  }
+}
+
 const RECOVER = {
   planning: { phase: 'failed', subject: 'plan-failed', text: 'work-dash restarted while planning, so the plan didn’t finish.', buttons: [{ label: 'Re-plan', option: 'replan', primary: true }, { label: 'Open session', option: 'open-session' }] },
   building: { phase: 'stopped', subject: 'checkpoint', text: 'work-dash restarted during the build, so it stopped. Continue picks up the unfinished PR.', buttons: [{ label: 'Continue', option: 'continue', primary: true }, { label: 'Open session', option: 'open-session' }] },
@@ -77,12 +86,12 @@ export async function recoverTickets({ store, notifier }) {
 }
 
 export async function runPlanWatch(
-  { config, store, trigger, getBoard, onQueued, standDown },
+  { config, store, trigger, getBoard, onQueued, standDown, comeBack },
   { fetchByKeys = defaultFetchByKeys } = {},
 ) {
   const runId = store.startRun({ automation: 'plan-watch', trigger })
   try {
-    const summary = await watchTickets({ config, store, getBoard, fetchByKeys, onQueued, standDown })
+    const summary = await watchTickets({ config, store, getBoard, fetchByKeys, onQueued, standDown, comeBack })
     store.finishRun(runId, { status: 'ok', summary })
   } catch (error) {
     store.finishRun(runId, { status: 'failed', error: error.message })

@@ -8,7 +8,7 @@ import { branchName, createBuilds } from '../jobs/plan/build.js'
 
 const REPO = 'PerformYard/PerformYard'
 
-function setup({ prs = [{ position: 1, title: 'Add the route', subtaskKey: 'PY-101' }, { position: 2, title: 'Show the button', subtaskKey: 'PY-102' }], kind = 'story', skills = {}, portBusy = false } = {}) {
+function setup({ prs = [{ position: 1, title: 'Add the route', subtaskKey: 'PY-101' }, { position: 2, title: 'Show the button', subtaskKey: 'PY-102' }], kind = 'story', skills = {}, portBusy = false, gitFail = null } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'plan-build-'))
   const docsDir = join(root, 'docs', 'PY-1:Export')
   mkdirSync(docsDir, { recursive: true })
@@ -62,6 +62,7 @@ function setup({ prs = [{ position: 1, title: 'Add the route', subtaskKey: 'PY-1
     {
       run: async (cmd, args) => {
         gitCalls.push([cmd, ...args])
+        if (gitFail && args.includes(gitFail)) return { code: 1, stdout: '', stderr: `${gitFail} broke` }
         if (cmd === 'lsof') return portBusy ? { code: 0, stdout: 'node *:8888 (LISTEN)', stderr: '' } : { code: 1, stdout: '', stderr: '' }
         if (args.includes('rev-parse') && args.includes('--verify')) return { code: 1, stdout: '', stderr: '' }
         return { code: 0, stdout: '', stderr: '' }
@@ -223,6 +224,7 @@ test('fix resumes the build session on that PR’s branch and pushes', async () 
     const decision = context.store.pendingDecisions('PY-1').find((row) => row.subject === 'finding')
     context.store.answerDecision(decision.id, { answer: 'fix:1', via: 'slack' })
     await context.builds.fix('PY-1', 1)
+    await context.builds.idle()
     const fix = context.spawned.at(-1)
     assert.equal(fix.resume, 'work-session')
     assert.match(fix.prompt, /Missing check/)
@@ -329,6 +331,123 @@ test('busyBranches lists the branches of building tickets', async () => {
     context.store.updateTicket('PY-1', { phase: 'building' })
     context.store.updateTicketPr('PY-1', 1, { branch: 'PY-101-add-the-route' })
     assert.deepEqual([...context.builds.busyBranches()], [`${REPO}#PY-101-add-the-route`])
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('a fix waits for the running build, and Ship it waits for the fix', async () => {
+  let context = null
+  let raised = false
+  context = setup({
+    skills: {
+      finisher: () => {
+        if (raised) return { ok: true, fixed: [], raised: [], browser: 'done' }
+        raised = true
+        return { ok: true, fixed: [], raised: [{ n: 1, finding: 'Missing check', analysis: 'a', file: 'a.ts:1' }], browser: 'done' }
+      },
+      work: (options) => {
+        if (options.prompt.endsWith('--work 2')) {
+          const decision = context.store.pendingDecisions('PY-1').find((row) => row.subject === 'finding')
+          context.store.answerDecision(decision.id, { answer: 'fix:1', via: 'slack' })
+          context.builds.fix('PY-1', 1)
+        }
+        return { ok: true, commits: 1 }
+      },
+    },
+  })
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    const lastOpen = context.spawned.findLastIndex((call) => call.prompt.startsWith('/open-pr'))
+    const fixAt = context.spawned.findIndex((call) => call.resume)
+    assert.ok(fixAt > lastOpen, `fix ran at ${fixAt}, before PR 2 opened at ${lastOpen}`)
+    const fixedAt = context.posted.findIndex((message) => /Finding 1 fixed/.test(textOf(message)))
+    const shipAt = context.posted.findIndex((message) => optionsOf(message).includes('ship'))
+    assert.ok(fixedAt !== -1 && shipAt > fixedAt, `ship offered at ${shipAt}, fix reported at ${fixedAt}`)
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('a fix with no result is reported as not finished and keeps Ship it back', async () => {
+  const context = setup({
+    prs: [{ position: 1, title: 'Export' }],
+    skills: { finisher: () => ({ ok: true, fixed: [], raised: [{ n: 1, finding: 'Missing check', analysis: 'a', file: 'a.ts:1' }], browser: 'done' }), fix: () => ({}) },
+  })
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    const decision = context.store.pendingDecisions('PY-1').find((row) => row.subject === 'finding')
+    context.store.answerDecision(decision.id, { answer: 'fix:1', via: 'slack' })
+    await context.builds.fix('PY-1', 1)
+    await context.builds.idle()
+    const last = context.posted.at(-1)
+    assert.match(textOf(last), /Finding 1 fix didn't finish/)
+    assert.deepEqual(optionsOf(last), ['fix:1', 'skip:1', 'open-session'])
+    assert.ok(!context.posted.some((message) => optionsOf(message).includes('ship')))
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('a steer start whose branch cannot be made says so and reports failure', async () => {
+  const context = setup({ gitFail: 'switch' })
+  try {
+    assert.deepEqual(await context.builds.start('PY-1', 'steer'), { ok: false })
+    assert.match(textOf(context.posted.at(-1)), /Steer failed: git switch failed: switch broke/)
+    assert.notEqual(context.store.ticket('PY-1').phase, 'handed-off')
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('a queued build that went Done in Jira does not start', async () => {
+  const context = setup({ prs: [{ position: 1, title: 'Export' }] })
+  context.store.addTicket({ key: 'PY-2', repo: REPO, title: 'Other', phase: 'approved' })
+  context.store.updateTicket('PY-2', { docsDir: context.docsDir, checkout: '/auto/tickets/PY-2', slackTs: '8.8', brief: { facts: { kind: 'story' } } })
+  context.store.setTicketPrs('PY-2', [{ position: 1, title: 'Other' }])
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.start('PY-2', 'hands-off')
+    context.store.updateTicket('PY-2', { phase: 'done' })
+    await context.builds.idle()
+    assert.equal(context.store.ticket('PY-2').phase, 'done')
+    assert.ok(!context.spawned.some((call) => call.cwd === '/auto/tickets/PY-2'))
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('stop during a step takes effect when that step ends', async () => {
+  let context = null
+  context = setup({
+    prs: [{ position: 1, title: 'Export' }],
+    skills: { work: () => { context.builds.stop('PY-1'); return { ok: true, commits: 1 } } },
+  })
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    assert.ok(!context.spawned.some((call) => call.prompt.startsWith('/ticket-finisher')))
+    assert.equal(context.store.ticket('PY-1').phase, 'stopped')
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('stop while drafting the ship notes stops before Ship it', async () => {
+  let context = null
+  context = setup({
+    prs: [{ position: 1, title: 'Export' }],
+    kind: 'bug',
+    skills: { testTicket: () => { context.builds.stop('PY-1'); return { ok: true } } },
+  })
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    assert.ok(!context.spawned.some((call) => call.prompt.startsWith('/bug-notes')))
+    assert.equal(context.store.ticket('PY-1').phase, 'stopped')
+    assert.ok(!context.posted.some((message) => optionsOf(message).includes('ship')))
   } finally {
     context.cleanup()
   }

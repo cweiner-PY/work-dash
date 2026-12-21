@@ -7,13 +7,14 @@ const config = { myAccountId: 'me', automations: { plan: { repos: { PY: 'Perform
 
 const qualifying = (key, jira = {}) => ({
   key, title: `Title ${key}`,
-  jira: { assigneeAccountId: 'me', activeSprint: 'S1', statusCategory: 'To Do', status: 'TO DO', ...jira },
+  jira: { assigneeAccountId: 'me', activeSprint: 'S1', sprintFieldPresent: true, statusCategory: 'To Do', status: 'TO DO', ...jira },
 })
 
 function harness({ items = [], jiraOk = true, byKeys = async () => [] } = {}) {
   const store = openStore(':memory:', { now: () => new Date('2026-12-18T15:00:00Z') })
   const queued = []
   const stoodDown = []
+  const returned = []
   const deps = (overrides = {}) => ({
     config,
     store,
@@ -21,9 +22,10 @@ function harness({ items = [], jiraOk = true, byKeys = async () => [] } = {}) {
     fetchByKeys: byKeys,
     onQueued: (key) => queued.push(key),
     standDown: async (key, reason) => stoodDown.push([key, reason]),
+    comeBack: async (key) => returned.push(key),
     ...overrides,
   })
-  return { store, deps, queued, stoodDown }
+  return { store, deps, queued, stoodDown, returned }
 }
 
 test('a qualifying ticket with no row is queued once', async () => {
@@ -91,4 +93,19 @@ test('finished or stood-down tickets are not checked again', async () => {
   for (const [key, phase] of [['PY-3', 'done'], ['PY-4', 'stood-down']]) store.addTicket({ key, repo: 'PerformYard/PerformYard', title: 't', phase })
   await watchTickets(deps())
   assert.deepEqual(asked, [])
+})
+
+test('a subtask assigned to me is never queued', async () => {
+  const { deps, queued } = harness({ items: [qualifying('PY-101', { subtask: true })] })
+  assert.deepEqual((await watchTickets(deps())).queued, [])
+  assert.deepEqual(queued, [])
+})
+
+test('a stood-down ticket that qualifies again comes back once', async () => {
+  const { store, deps, queued, returned } = harness({ items: [qualifying('PY-4')] })
+  store.addTicket({ key: 'PY-4', repo: 'PerformYard/PerformYard', title: 't', phase: 'stood-down' })
+  const result = await watchTickets(deps())
+  assert.deepEqual(result.returned, ['PY-4'])
+  assert.deepEqual(returned, ['PY-4'])
+  assert.deepEqual(queued, [])
 })

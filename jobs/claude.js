@@ -13,13 +13,13 @@ export const JOB_ALLOWED_TOOLS = [
 export const PLAN_ALLOWED_TOOLS = [
   ...JOB_ALLOWED_TOOLS,
   'Skill',
-  'Bash(git fetch:*)', 'Bash(git ls-tree:*)', 'Bash(git ls-remote:*)', 'Bash(git grep:*)', 'Bash(gh pr list:*)', 'Bash(gh api:*)',
+  'Bash(git fetch:*)', 'Bash(git ls-tree:*)', 'Bash(git ls-remote:*)', 'Bash(git grep:*)', 'Bash(gh pr list:*)',
   'mcp__plugin_atlassian_atlassian__getJiraIssue', 'mcp__plugin_atlassian_atlassian__searchJiraIssuesUsingJql',
 ]
 
 export const BUILD_ALLOWED_TOOLS = [
   ...PLAN_ALLOWED_TOOLS,
-  'Bash(git push:*)', 'Bash(git branch:*)', 'Bash(git switch:*)',
+  'Bash(git push:*)', 'Bash(git branch:*)', 'Bash(git switch:*)', 'Bash(gh api:*)',
   'Bash(gh pr create:*)', 'Bash(gh pr edit:*)',
   'Bash(npm test:*)', 'Bash(npx:*)', 'Bash(uv run:*)', 'Bash(lsof:*)',
   'mcp__plugin_playwright_playwright',
