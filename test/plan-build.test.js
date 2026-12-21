@@ -641,6 +641,7 @@ test('the fix starts from the proposed fix and precedent, and is marked done whe
     assert.match(prompt, /Raw error text can reach the admin toast/)
     assert.match(prompt, /Proposed fix: Throw a fixed admin message/)
     assert.match(prompt, /Precedent: no precedent/)
+    assert.match(prompt, /last line of your output is exactly one result line[\s\S]*WD_RESULT \{"ok":true,"commit":"<sha>"\}[\s\S]*WD_RESULT \{"ok":false,"error":"<one line>"\}/)
     assert.equal(context.store.droppedFixes().length, 0)
   } finally {
     context.cleanup()

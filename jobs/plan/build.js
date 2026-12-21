@@ -223,7 +223,7 @@ export function createBuilds({ config, store, notifier }, io = {}) {
       const details = finding?.issue
         ? `${finding.issue} Proposed fix: ${finding.fix ?? 'none given'} Precedent: ${finding.precedent ?? 'none given'}.`
         : `${finding?.finding ?? ''} ${finding?.analysis ?? ''}`
-      const prompt = `Fix raised finding ${findingNumber} on branch ${pr.branch} (${finding?.file ?? ''}): ${details} Write a failing test first, make it pass, commit, then push the branch.`
+      const prompt = `Fix raised finding ${findingNumber} on branch ${pr.branch} (${finding?.file ?? ''}): ${details} Write a failing test first, make it pass, commit, then push the branch. The last line of your output is exactly one result line, plain text, no code fence: WD_RESULT {"ok":true,"commit":"<sha>"} when it's pushed, or WD_RESULT {"ok":false,"error":"<one line>"} if you couldn't fix it.`
       const fixed = await skill(key, `fix-${findingNumber}`, ticket.checkout, prompt, { resume: ticket.session_id })
       if (fixed.result?.ok === true) await say(key, `Finding ${findingNumber} fixed and pushed to ${pr.branch}.`)
       else failure = fixed.result?.error ?? fixed.error ?? 'no result'
