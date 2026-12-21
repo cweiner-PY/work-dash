@@ -28,6 +28,27 @@ real clone of the repo it's listed under, `gh` auth, that `githubLogin` and
 `myAccountId` match the accounts actually authenticated, that every skill rule
 parses, the editor, and the port.
 
+## Running the server
+
+Once `./bin/work-dash agent install` has run, you never start work-dash yourself.
+A macOS LaunchAgent runs it in the background: it starts at login, restarts if it
+crashes, and serves <http://127.0.0.1:4210>. The scheduled jobs and the Slack
+buttons only work while it's up.
+
+| To | Run |
+|---|---|
+| Restart it (after pulling code or editing `config.json`) | `launchctl kickstart -k gui/$(id -u)/com.work-dash.server` |
+| Check it's loaded and running | `./bin/work-dash agent status` |
+| Check everything, including the Slack button listener | `./bin/work-dash doctor` |
+| Stop it and keep it from starting at login | `./bin/work-dash agent uninstall` |
+| Turn it back on | `./bin/work-dash agent install` |
+| Run it by hand instead (with the agent uninstalled) | `./bin/work-dash` |
+
+The server loads its code once at startup, so backend changes need the restart
+above. `npm run dev` doesn't restart it: when a server is already on the port it
+reuses that one and only adds the hot-reloading UI. The log is
+`~/.local/share/automations/logs/server.log`.
+
 ## The board
 
 Every item lands in exactly one lane, in this order:
@@ -368,6 +389,9 @@ check list blocks the gate rather than being assumed clean. A ticket whose Jira
 UI Review is "UI Review Required" also stays blocked until both Design Review and
 QA Testing are checked under Reviews Completed (`uiReview` in config).
 
+**A code change or config edit isn't showing up.** The background server still
+has the old code loaded. Restart it: `launchctl kickstart -k gui/$(id -u)/com.work-dash.server`.
+
 **Page says the UI is not built.** `node server.js` serves `dist/` but never builds
 it. Run `npm run build`, or start with `./bin/work-dash`, which rebuilds whenever
 `web/` or `shared/` is newer than the build.
@@ -377,7 +401,7 @@ it. Run `npm run build`, or start with `./bin/work-dash`, which rebuilds wheneve
 
 ```bash
 npm test                           # full suite, no network
-npm run dev                        # Vite on :5173 with hot reload, proxying /api to the server
+npm run dev                        # Vite on :5173 with hot reload, proxying /api to the server (reuses a running one; restart it for backend changes)
 npm run build                      # build the UI into dist/
 npm run typecheck                  # tsc over web/ and shared/
 WORK_DASH_DRY=1 ./bin/work-dash    # actions print what they would run
