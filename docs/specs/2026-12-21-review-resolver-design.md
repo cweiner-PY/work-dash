@@ -16,7 +16,7 @@ When someone reviews one of Colt's PRs, work-dash notices, works through the com
 3. One Slack card per comment. Colt decides each one. Nothing changes in code until he clicks Fix.
 4. Draft replies once every card is settled; post them only on a click.
 5. Re-request review on a click.
-6. When every PR on the ticket is approved and no comment is open, offer **Move to Ready to Test**.
+6. When a subtask's PR is approved and no comment is open, offer **Move to Ready to Test** for that subtask; move the parent too once all its code subtasks are there.
 
 ## Non-goals
 
@@ -40,7 +40,8 @@ When someone reviews one of Colt's PRs, work-dash notices, works through the com
 | Autonomy | Proposals only (A). Nothing changes until Fix is clicked. May move to B later. |
 | Approvals | An approval with comments still gets the full pass. |
 | Scope | **All** of Colt's open PRs, not only job 3's. |
-| Ready to Test | A button, offered when every PR on the ticket is approved and nothing is open. The click is the approval for the Jira write. |
+| Ready to Test | A button per subtask, offered when that subtask's PR is approved and nothing is open; the click moves the subtask. When every code subtask of the parent is then in Ready to Test (or later), the same click also moves the parent. A ticket with no subtasks moves itself. The click is the approval for the Jira write. |
+| Review-run posting | Prompt-level only: the unattended run is told never to post, and gets `gh api` like build runs. Revisit if a run ever posts. |
 | Approach | An `--unattended` mode for `resolve-code-review` (below). |
 | Shared pieces | Use `jobs/shared/` (router, thread helpers, fix runner), landed in `9c8dc78`. |
 
@@ -58,6 +59,8 @@ When someone reviews one of Colt's PRs, work-dash notices, works through the com
 - A PR is **due** when it has review activity from someone other than Colt newer than what work-dash last handled for it (latest review `submittedAt`, or a newer inline/issue comment — the builder may need one extra `gh` call per candidate PR to see comment times; reviews alone miss a lone inline reply).
 - Skip a PR whose branch a job 3 build or fix is running on (`builds.busyBranches()`), and a PR whose ticket is Done. Pick it up on the next run.
 - One resolve run per PR at a time; runs across PRs may overlap up to a small limit (default 2, config `automations.review.maxRuns`).
+- **A PR mid-round is held** (*my call*): while a round's cards, replies or re-request are still waiting on Colt, new review activity on that PR waits. Once the round settles (replies posted, or Not now), the next watch run picks the new comments up as the next round.
+- **PRs whose branch has no ticket key are skipped** (*my call*) and listed in the run's summary.
 
 ### Where it runs
 
@@ -78,8 +81,9 @@ When someone reviews one of Colt's PRs, work-dash notices, works through the com
 - Phases 1–2 as today: identify the PR, find or create the docs folder (unattended: create without asking), fetch, filter, categorize, write `code-review.md` (new round when the file exists).
 - Phase 3 without waiting: for each new comment, read the code and fill its `Notes:` with the proposal; don't change code, don't check boxes.
 - Last line: `WD_RESULT {"ok":true,"round":N,"comments":[{"n","id","kind":"inline|review|issue","category","reviewer","file","line","body","issue","proposal","precedent","recommend":"fix|skip|answer"}],"filtered":{"outdated":N,"replied":N,"bots":N}}`, or `{"ok":false,"error":"…"}`.
-- A second entry point, `--unattended --replies`, resumed in the same session: given each comment's outcome (fixed with commit, skipped with Colt's reason if any, answered), writes `## Proposed Replies` in the file and returns `WD_RESULT {"ok":true,"replies":[{"n","id","kind","body"}]}`. Replies follow the skill's rules (1–3 sentences, no SHAs).
-- Allowed tools: the plan job's read set plus `gh api` GETs; no push, no posting.
+- Unattended runs always add new comments as a new round and never resume an older round's unchecked items (*my call*): work-dash owns the round's lifecycle.
+- A second entry point, `--unattended --replies`, resumed in the same session: given each comment's outcome (fixed with commit, skipped with Colt's reason if any, answered), fills each item's `Notes:`, ticks its box, updates Progress, writes `## Proposed Replies` in the file and returns `WD_RESULT {"ok":true,"replies":[{"n","id","kind","body"}]}`. Replies follow the skill's rules (1–3 sentences, no SHAs).
+- Allowed tools: the build set (which includes `gh api`). The prompt forbids posting, pushing and editing code; enforcement is prompt-level by Colt's choice.
 
 ### Comment cards
 
@@ -95,7 +99,11 @@ When someone reviews one of Colt's PRs, work-dash notices, works through the com
 - When every card of the round is settled (fixed, skipped, or reply chosen) and no fix is running, run `--replies`, then post one message listing each draft, with **Post replies** / **Open session**. Subject `review-replies`.
 - Post replies: work-dash posts each with `gh api` (inline → `pulls/{n}/comments/{id}/replies`; review/issue → `gh pr comment`), re-reading `code-review.md`'s `## Proposed Replies` first so edits made in Open session win. Reports what posted and what failed; failures get a Post again button for only those.
 - Then **Re-request review** / **Not now**, listing reviewers whose latest state is CHANGES_REQUESTED or COMMENTED (the skill's rule). Subject `review-rerequest`.
-- **Move to Ready to Test** is offered (subject `ready-to-test`) after a round settles or on a watch run, when every open PR on the ticket has `reviewDecision === 'APPROVED'` and none has an open thread. Click → `transitionTo(config, key, ['Ready To Test'])`. Offered once per ticket until clicked or the state changes.
+- **Move to Ready to Test** (subject `ready-to-test`) is offered after a round settles or on a watch run, per PR, when that PR has `reviewDecision === 'APPROVED'` and no open thread.
+  - **Which issue:** the PR's subtask (job 3: `ticket_prs.subtask_key`; hand-made PRs: the key the branch starts with, which is the subtask's key when job 3's `branchName` or Colt named it that way). A PR whose branch key is the parent itself, with no subtask, moves the parent.
+  - **The parent:** after moving a subtask, read the parent's subtasks from Jira. If every *code* subtask (one with a PR of Colt's, open or merged) is in Ready To Test or a later status, move the parent in the same click. Subtasks without a PR (design QA and the like) don't count. The button says so up front: `Move PY-1235 to Ready to Test (and PY-1234: last one)`.
+  - Uses `transitionTo(config, key, ['Ready To Test'])` (matching is case-insensitive). Logan is assumed to use the same status name; if the transition isn't available, the reply says so and nothing else moves.
+  - Offered once per PR until clicked or the PR's state changes.
 
 ### Store
 
