@@ -528,3 +528,21 @@ test('normalizePr counts threads for your own PR and never for a colleague\'s', 
   assert.equal(normalizePr(n, { mine: false, myLogin: 'me' }).openThreads, 0,
     "their internal discussion says nothing about what the user should do")
 })
+
+test('normalizePr keeps the newest human review time, approvals included, and each reviewer’s latest state', () => {
+  const reviews = [
+    { state: 'COMMENTED', submittedAt: '2026-12-20T10:00:00Z', author: { login: 'pb' }, authorAssociation: 'MEMBER' },
+    { state: 'APPROVED', submittedAt: '2026-12-21T09:00:00Z', author: { login: 'pb' }, authorAssociation: 'MEMBER' },
+    { state: 'COMMENTED', submittedAt: '2026-12-21T11:00:00Z', author: { login: 'me' }, authorAssociation: 'MEMBER' },
+    { state: 'COMMENTED', submittedAt: '2026-12-21T12:00:00Z', author: { login: 'cursor' }, authorAssociation: 'NONE' },
+  ]
+  const pr = normalizePr({ number: 1, reviews: { nodes: reviews } }, { mine: true, myLogin: 'me' })
+  assert.equal(pr.lastReviewAt, '2026-12-21T09:00:00.000Z')
+  assert.deepEqual(pr.reviewers, [{ login: 'pb', state: 'APPROVED', at: '2026-12-21T09:00:00.000Z' }])
+})
+
+test('normalizePr with no reviews has no review time and no reviewers', () => {
+  const pr = normalizePr({ number: 1 }, { mine: true, myLogin: 'me' })
+  assert.equal(pr.lastReviewAt, null)
+  assert.deepEqual(pr.reviewers, [])
+})

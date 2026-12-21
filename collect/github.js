@@ -82,16 +82,34 @@ export function parseBaseCompare(stdout) {
   return { behind: c.behindBy, ahead: c.aheadBy, status: c.status ?? null, known: true }
 }
 
+const HUMAN_ASSOCIATIONS = new Set(['MEMBER', 'OWNER', 'COLLABORATOR'])
+
 // A PR has review comments worth acting on only when a HUMAN TEAMMATE left
 // feedback. Bots (aws-amplify-us-east-1, cursor, codex connectors) comment
 // constantly and would otherwise light up the resolve-code-review action on
 // every PR; the user's own replies are not feedback for them to resolve either.
 export function hasHumanReviewFeedback(reviews, myLogin) {
-  const ASSOC = new Set(['MEMBER', 'OWNER', 'COLLABORATOR'])
   return (reviews ?? []).some((r) =>
     (r.state === 'COMMENTED' || r.state === 'CHANGES_REQUESTED') &&
     r.author?.login !== myLogin &&
-    ASSOC.has(r.authorAssociation))
+    HUMAN_ASSOCIATIONS.has(r.authorAssociation))
+}
+
+function teammateReviews(reviews, myLogin) {
+  return (reviews ?? [])
+    .filter((review) => review.author?.login && review.author.login !== myLogin && HUMAN_ASSOCIATIONS.has(review.authorAssociation))
+    .map((review) => ({ login: review.author.login, state: review.state, time: Date.parse(review.submittedAt) }))
+    .filter((review) => Number.isFinite(review.time))
+}
+
+export function reviewActivity(reviews, myLogin) {
+  const latest = new Map()
+  for (const review of teammateReviews(reviews, myLogin)) {
+    if (!latest.has(review.login) || latest.get(review.login).time < review.time) latest.set(review.login, review)
+  }
+  const reviewers = [...latest.values()].map((review) => ({ login: review.login, state: review.state, at: new Date(review.time).toISOString() }))
+  const newest = Math.max(...[...latest.values()].map((review) => review.time))
+  return { lastReviewAt: reviewers.length ? new Date(newest).toISOString() : null, reviewers }
 }
 
 // The newest changes-requested review's timestamp, or null. Pure and exported because it
@@ -154,6 +172,7 @@ export function normalizePr(node, { mine, myLogin }) {
     // "have I already pushed fixes for this review?" costs no extra request.
     lastCommitAt: node.commits?.nodes?.[0]?.commit?.committedDate ?? null,
     changesRequestedAt: latestChangesRequestedAt(reviews),
+    ...reviewActivity(reviews, myLogin),
     // Own PRs only. On a colleague's PR, "threads whose last comment isn't mine" counts
     // their internal discussion, which says nothing about what the user should do.
     openThreads: mine ? countOpenThreads(node, myLogin) : 0,
