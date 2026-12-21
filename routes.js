@@ -224,6 +224,6 @@ export function registerRoutes(routes, { getBoard, config, deps = {}, jobs = nul
 
   routes.set('GET /api/automations/state', async () => {
     const state = automationState?.() ?? {}
-    return { ok: true, listener: state.listener ?? null, tickets: (await state.tickets?.()) ?? [] }
+    return { ok: true, listener: state.listener ?? null, tickets: (await state.tickets?.()) ?? [], steps: state.steps?.() ?? {} }
   })
 }

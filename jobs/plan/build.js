@@ -10,6 +10,7 @@ import { parseShip, readShip, shipActions } from './ship.js'
 import { ensureSubtasks } from './subtasks.js'
 
 const APP_PORT = 8888
+export const BUILD_STEPS = ['work', 'finisher', 'open-pr', 'test-ticket', 'bug-notes', 'fix']
 const BRANCH_LIMIT = 60
 const CHECKPOINT_OPTIONS = ['continue', 'open-session', 'stop']
 
@@ -27,13 +28,20 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     launch = launchScript,
     sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
     install = installIfLockChanged,
+    now = Date.now,
   } = io
   const stopRequested = new Set()
   const fixing = new Map()
-  let chain = Promise.resolve()
-  let running = null
+  const chains = new Map()
+  const building = new Set()
+  const active = new Set()
+  const waiting = []
+  let version = 0
+  let finisherTurn = Promise.resolve()
+  let finisherHolder = null
 
   const plan = config.automations?.plan ?? {}
+  const maxBuilds = plan.maxBuilds ?? 2
   const timeoutMs = (plan.buildTimeoutMinutes ?? 90) * 60_000
   const logPath = (key, step) => join(config.automations?.logsDir ?? '', 'build', `${key}-${step}.jsonl`)
 
@@ -54,12 +62,42 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     return result
   }
 
-  async function skill(key, step, cwd, prompt, extra = {}) {
+  async function skill(key, step, cwd, prompt, { waitedMs = 0, ...extra } = {}) {
     const ticket = store.ticket(key)
-    return spawnSkill({
+    const startedAt = now()
+    const outcome = await spawnSkill({
       cwd, prompt, allowedTools: BUILD_ALLOWED_TOOLS, addDirs: [dirname(ticket.docs_dir)],
       timeoutMs, logPath: logPath(key, step), ...extra,
     })
+    const perPr = /^pr(\d+)-(.+)$/.exec(step)
+    store.addBuildStep({
+      ticketKey: key, position: perPr ? Number(perPr[1]) : null, step: perPr ? perPr[2] : step.replace(/-\d+$/, ''),
+      startedAt: new Date(startedAt).toISOString(), finishedAt: new Date(now()).toISOString(), ok: outcome.result?.ok === true, waitedMs,
+    })
+    return outcome
+  }
+
+  function schedule(key, task) {
+    const next = (chains.get(key) ?? Promise.resolve()).then(task).catch((error) => console.warn(`build ${key}: ${error.message}`))
+    chains.set(key, next)
+    version += 1
+    return next
+  }
+
+  async function inFinisherTurn(key, position, task) {
+    const previous = finisherTurn
+    let release
+    finisherTurn = new Promise((done) => { release = done })
+    if (finisherHolder) await say(key, `PR ${position}: waiting for ${finisherHolder} to finish its review step, then this one starts.`)
+    const queuedAt = now()
+    await previous
+    finisherHolder = key
+    try {
+      return await task(now() - queuedAt)
+    } finally {
+      finisherHolder = null
+      release()
+    }
   }
 
   async function moveSubtask(key, names) {
@@ -114,16 +152,23 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     if (work.result?.ok !== true) return { ok: false, step: work.result?.failedStep ?? 'work', error: work.result?.error ?? work.error ?? 'no result' }
     if (stopRequested.has(key)) return { ok: false, stopped: true }
 
-    const portFree = await waitForPort(APP_PORT, { run, sleep, minutes: plan.portWaitMinutes ?? 30 })
-    if (!portFree) await say(key, `PR ${pr.position}: browser checks skipped: ${APP_PORT} busy for ${plan.portWaitMinutes ?? 30} minutes.`)
-    const finisherPrompt = `/ticket-finisher --unattended --docs ${ticket.docs_dir} --base origin/${base} --pr ${pr.position}${portFree ? '' : ' --no-browser'}`
-    const finished = await skill(key, `pr${pr.position}-finisher`, dir, finisherPrompt)
+    const finished = await inFinisherTurn(key, pr.position, async (lockWaitMs) => {
+      const portWaitStart = now()
+      const portFree = await waitForPort(APP_PORT, { run, sleep, minutes: plan.portWaitMinutes ?? 30 })
+      if (!portFree) {
+        const usual = store.stepTimes('finisher')
+        const typical = usual ? `; the review step usually takes ${usual.medianMinutes} min (longest ${usual.maxMinutes})` : ''
+        await say(key, `PR ${pr.position}: browser checks skipped: ${APP_PORT} busy for ${plan.portWaitMinutes ?? 30} minutes${typical}.`)
+      }
+      const finisherPrompt = `/ticket-finisher --unattended --docs ${ticket.docs_dir} --base origin/${base} --pr ${pr.position}${portFree ? '' : ' --no-browser'}`
+      return skill(key, `pr${pr.position}-finisher`, dir, finisherPrompt, { waitedMs: lockWaitMs + (now() - portWaitStart) })
+    })
     if (finished.result?.ok !== true) return { ok: false, step: 'ticket-finisher', error: finished.result?.failed ?? finished.result?.error ?? finished.error ?? 'no result' }
     if (finished.result.raised?.length) await raiseFindings(key, pr.position, finished.result.raised)
     if (stopRequested.has(key)) return { ok: false, stopped: true }
 
     const title = `${pr.subtask_key ?? key} ${pr.title}`
-    const opened = await skill(key, `pr${pr.position}-open`, dir, `/open-pr --unattended --base ${base} --title "${title.replaceAll('"', "'")}" --docs ${ticket.docs_dir}`)
+    const opened = await skill(key, `pr${pr.position}-open-pr`, dir, `/open-pr --unattended --base ${base} --title "${title.replaceAll('"', "'")}" --docs ${ticket.docs_dir}`)
     if (opened.result?.ok !== true) return { ok: false, step: 'open-pr', error: opened.result?.error ?? opened.error ?? 'no result' }
     store.updateTicketPr(key, pr.position, { state: 'opened', prNumber: opened.result.pr })
     return { ok: true, url: opened.result.url, pr: opened.result.pr }
@@ -166,7 +211,7 @@ export function createBuilds({ config, store, notifier }, io = {}) {
   }
 
   async function runFix(key, findingNumber) {
-    running = key
+    active.add(key)
     const decision = store.db.prepare("SELECT question FROM decisions WHERE ticket_key = ? AND subject = 'finding' AND options LIKE ?").all(key, `%"fix:${findingNumber}"%`)[0]
     const finding = decision ? JSON.parse(decision.question) : null
     let failure = null
@@ -181,7 +226,7 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     } catch (error) {
       failure = error.message
     } finally {
-      running = null
+      active.delete(key)
       fixing.set(key, fixing.get(key) - 1)
     }
     if (failure) {
@@ -204,9 +249,8 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     })
   }
 
-  async function runBuild(key, { queued = false } = {}) {
-    if (queued && store.ticket(key)?.phase !== 'build-queued') return
-    running = key
+  async function runBuild(key) {
+    active.add(key)
     store.updateTicket(key, { phase: 'building', error: null })
     try {
       for (;;) {
@@ -246,20 +290,34 @@ export function createBuilds({ config, store, notifier }, io = {}) {
         buttons: [{ label: 'Retry', option: 'continue' }, { label: 'Open session', option: 'open-session' }],
       })
     } finally {
-      running = null
+      active.delete(key)
+      building.delete(key)
       stopRequested.delete(key)
+      startWaiting()
     }
   }
 
-  function enqueue(key) {
-    if (running) {
-      store.updateTicket(key, { phase: 'build-queued' })
-      const queued = say(key, `Queued behind ${running}. The build starts when that one finishes or pauses.`)
-      chain = chain.then(() => queued).then(() => runBuild(key, { queued: true }))
-      return queued
+  function startBuild(key) {
+    building.add(key)
+    schedule(key, () => runBuild(key))
+  }
+
+  function startWaiting() {
+    while (building.size < maxBuilds && waiting.length) {
+      const key = waiting.shift()
+      if (store.ticket(key)?.phase === 'build-queued') startBuild(key)
     }
-    chain = chain.then(() => runBuild(key))
-    return Promise.resolve()
+  }
+
+  async function enqueue(key) {
+    if (building.has(key) || waiting.includes(key)) return
+    if (building.size < maxBuilds) {
+      startBuild(key)
+      return
+    }
+    store.updateTicket(key, { phase: 'build-queued' })
+    waiting.push(key)
+    await say(key, `Queued behind ${[...building].join(', ')}. The build starts when one of them finishes or pauses.`)
   }
 
   async function steer(key) {
@@ -306,7 +364,9 @@ export function createBuilds({ config, store, notifier }, io = {}) {
     },
 
     async stop(key) {
-      if (running === key) {
+      const queuedAt = waiting.indexOf(key)
+      if (queuedAt !== -1) waiting.splice(queuedAt, 1)
+      if (active.has(key) && building.has(key)) {
         stopRequested.add(key)
         await say(key, 'Stopping after the current step.')
         return
@@ -316,9 +376,9 @@ export function createBuilds({ config, store, notifier }, io = {}) {
 
     async fix(key, findingNumber) {
       fixing.set(key, (fixing.get(key) ?? 0) + 1)
-      const waiting = Boolean(running)
-      chain = chain.then(() => runFix(key, findingNumber))
-      if (waiting) await say(key, `Finding ${findingNumber}: the fix starts when the current build finishes.`)
+      const behindBuild = active.has(key)
+      schedule(key, () => runFix(key, findingNumber))
+      if (behindBuild) await say(key, `Finding ${findingNumber}: the fix starts when this ticket's build finishes or pauses.`)
     },
 
     async findingAnswered(key) {
@@ -333,8 +393,12 @@ export function createBuilds({ config, store, notifier }, io = {}) {
       return busy
     },
 
-    idle() {
-      return chain.then(() => chain)
+    async idle() {
+      for (;;) {
+        const seen = version
+        await Promise.all(chains.values())
+        if (seen === version) return
+      }
     },
   }
 }

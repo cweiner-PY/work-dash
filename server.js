@@ -16,6 +16,7 @@ import { createNotifier } from './notify/index.js'
 import { createJobGate, createJobs, SCHEDULES } from './jobs/index.js'
 import { recoverTickets, startButtonListener } from './jobs/plan/index.js'
 import { ticketPhases } from './jobs/plan/phase.js'
+import { BUILD_STEPS } from './jobs/plan/build.js'
 import { createScheduler, recoverInterrupted } from './jobs/scheduler.js'
 import { resetJobCheckout } from './jobs/checkout.js'
 import { run } from './util/run.js'
@@ -139,7 +140,7 @@ async function startAutomations() {
 }
 
 export const routes = new Map()
-registerRoutes(routes, { getBoard: () => board(), config, deps: { dry }, jobs: jobGate, automationState: () => ({ listener: buttons?.state() ?? null, tickets: async () => (automationStore ? ticketPhases(automationStore, await board()) : []) }) })
+registerRoutes(routes, { getBoard: () => board(), config, deps: { dry }, jobs: jobGate, automationState: () => ({ listener: buttons?.state() ?? null, tickets: async () => (automationStore ? ticketPhases(automationStore, await board()) : []), steps: () => (automationStore ? Object.fromEntries(BUILD_STEPS.map((step) => [step, automationStore.stepTimes(step)])) : {}) }) })
 
 const server = createServer(async (req, res) => {
   try {

@@ -8,7 +8,7 @@ import { branchName, createBuilds } from '../jobs/plan/build.js'
 
 const REPO = 'PerformYard/PerformYard'
 
-function setup({ prs = [{ position: 1, title: 'Add the route', subtaskKey: 'PY-101' }, { position: 2, title: 'Show the button', subtaskKey: 'PY-102' }], kind = 'story', skills = {}, portBusy = false, gitFail = null } = {}) {
+function setup({ prs = [{ position: 1, title: 'Add the route', subtaskKey: 'PY-101' }, { position: 2, title: 'Show the button', subtaskKey: 'PY-102' }], kind = 'story', skills = {}, portBusy = false, gitFail = null, maxBuilds = undefined, stepTimes = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'plan-build-'))
   const docsDir = join(root, 'docs', 'PY-1:Export')
   mkdirSync(docsDir, { recursive: true })
@@ -19,6 +19,9 @@ function setup({ prs = [{ position: 1, title: 'Add the route', subtaskKey: 'PY-1
     brief: { facts: { kind, steps: 3, touches: {} }, changes: [], openQuestions: [], suggestion: null },
   })
   store.setTicketPrs('PY-1', prs)
+  for (const [index, minutes] of stepTimes.entries()) {
+    store.addBuildStep({ ticketKey: `PY-9${index}`, position: 1, step: 'finisher', startedAt: new Date(0).toISOString(), finishedAt: new Date(minutes * 60_000).toISOString(), ok: true })
+  }
   const posted = []
   const updated = []
   const transitions = []
@@ -27,6 +30,7 @@ function setup({ prs = [{ position: 1, title: 'Add the route', subtaskKey: 'PY-1
   const gitCalls = []
   const launched = []
   let prNumber = 10
+  let clock = 0
   const defaults = {
     work: () => ({ ok: true, commits: 2 }),
     finisher: () => ({ ok: true, fixed: [], raised: [], browser: 'done' }),
@@ -44,14 +48,14 @@ function setup({ prs = [{ position: 1, title: 'Add the route', subtaskKey: 'PY-1
           : options.prompt.startsWith('/open-pr') ? 'openPr'
             : options.prompt.startsWith('/test-ticket') ? 'testTicket'
               : 'bugNotes'
-    const result = behaviour[which](options)
+    const result = await behaviour[which](options)
     return { code: result ? 0 : 1, result, sessionId: `${which}-session`, ...(result ? {} : { error: 'claude exited with 1' }) }
   }
   const builds = createBuilds(
     {
       config: {
         myAccountId: 'me', jiraSite: 'https://j.test', docsDir: join(root, 'docs'),
-        automations: { plan: { portWaitMinutes: 30, buildTimeoutMinutes: 90 }, checkouts: { [REPO]: { lockfile: 'package-lock.json', install: ['npm', 'ci'] } } },
+        automations: { plan: { portWaitMinutes: 30, buildTimeoutMinutes: 90, maxBuilds }, checkouts: { [REPO]: { lockfile: 'package-lock.json', install: ['npm', 'ci'] } } },
       },
       store,
       notifier: {
@@ -75,6 +79,7 @@ function setup({ prs = [{ position: 1, title: 'Add the route', subtaskKey: 'PY-1
       launch: async (options) => { launched.push(options); return { ok: true } },
       sleep: async () => {},
       install: async () => false,
+      now: () => (clock += 60_000),
     },
   )
   return { root, docsDir, store, builds, posted, updated, transitions, created, spawned, gitCalls, launched, cleanup: () => rmSync(root, { recursive: true, force: true }) }
@@ -293,7 +298,7 @@ test('stop between PRs leaves the build stopped with what is done', async () => 
 })
 
 test('a second build waits for the first', async () => {
-  const context = setup({ prs: [{ position: 1, title: 'Export' }] })
+  const context = setup({ prs: [{ position: 1, title: 'Export' }], maxBuilds: 1 })
   context.store.addTicket({ key: 'PY-2', repo: REPO, title: 'Other', phase: 'approved' })
   context.store.updateTicket('PY-2', { docsDir: context.docsDir, checkout: '/auto/tickets/PY-2', slackTs: '8.8', brief: { facts: { kind: 'story' } } })
   context.store.setTicketPrs('PY-2', [{ position: 1, title: 'Other' }])
@@ -403,7 +408,7 @@ test('a steer start whose branch cannot be made says so and reports failure', as
 })
 
 test('a queued build that went Done in Jira does not start', async () => {
-  const context = setup({ prs: [{ position: 1, title: 'Export' }] })
+  const context = setup({ prs: [{ position: 1, title: 'Export' }], maxBuilds: 1 })
   context.store.addTicket({ key: 'PY-2', repo: REPO, title: 'Other', phase: 'approved' })
   context.store.updateTicket('PY-2', { docsDir: context.docsDir, checkout: '/auto/tickets/PY-2', slackTs: '8.8', brief: { facts: { kind: 'story' } } })
   context.store.setTicketPrs('PY-2', [{ position: 1, title: 'Other' }])
@@ -448,6 +453,149 @@ test('stop while drafting the ship notes stops before Ship it', async () => {
     assert.ok(!context.spawned.some((call) => call.prompt.startsWith('/bug-notes')))
     assert.equal(context.store.ticket('PY-1').phase, 'stopped')
     assert.ok(!context.posted.some((message) => optionsOf(message).includes('ship')))
+  } finally {
+    context.cleanup()
+  }
+})
+
+function deferred() {
+  let resolve
+  const promise = new Promise((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+function addTicket(context, key) {
+  context.store.addTicket({ key, repo: REPO, title: key, phase: 'approved' })
+  context.store.updateTicket(key, { docsDir: context.docsDir, checkout: `/auto/tickets/${key}`, slackTs: `${key}.ts`, brief: { facts: { kind: 'story' } } })
+  context.store.setTicketPrs(key, [{ position: 1, title: key }])
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve))
+const spawnedFor = (context, key, prefix) => context.spawned.filter((call) => call.cwd === `/auto/tickets/${key}` && call.prompt.startsWith(prefix))
+
+test('two builds run side by side', async () => {
+  const gate = deferred()
+  const context = setup({ prs: [{ position: 1, title: 'Export' }], skills: { work: (options) => (options.cwd === '/auto/tickets/PY-1' ? gate.promise.then(() => ({ ok: true, commits: 1 })) : { ok: true, commits: 1 }) } })
+  addTicket(context, 'PY-2')
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.start('PY-2', 'hands-off')
+    await settle()
+    assert.equal(context.store.ticket('PY-1').phase, 'building')
+    assert.notEqual(context.store.ticket('PY-2').phase, 'build-queued')
+    assert.equal(spawnedFor(context, 'PY-2', '/ticket-planner').length, 1)
+    gate.resolve()
+    await context.builds.idle()
+    assert.equal(context.store.ticket('PY-1').phase, 'ready-to-ship')
+    assert.equal(context.store.ticket('PY-2').phase, 'ready-to-ship')
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('a build past the limit queues and starts when one finishes', async () => {
+  const gate = deferred()
+  const context = setup({ prs: [{ position: 1, title: 'Export' }], skills: { work: () => gate.promise.then(() => ({ ok: true, commits: 1 })) } })
+  addTicket(context, 'PY-2')
+  addTicket(context, 'PY-3')
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.start('PY-2', 'hands-off')
+    await context.builds.start('PY-3', 'hands-off')
+    await settle()
+    assert.equal(context.store.ticket('PY-3').phase, 'build-queued')
+    assert.ok(context.posted.some((message) => message.threadTs === 'PY-3.ts' && /Queued behind PY-1, PY-2/.test(textOf(message))))
+    gate.resolve()
+    await context.builds.idle()
+    assert.equal(context.store.ticket('PY-3').phase, 'ready-to-ship')
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('the review step waits for another build to finish its review step, then runs', async () => {
+  const gate = deferred()
+  const order = []
+  const context = setup({
+    prs: [{ position: 1, title: 'Export' }],
+    skills: {
+      finisher: (options) => {
+        order.push(`start ${options.cwd}`)
+        const finish = () => { order.push(`end ${options.cwd}`); return { ok: true, fixed: [], raised: [], browser: 'done' } }
+        return options.cwd === '/auto/tickets/PY-1' ? gate.promise.then(finish) : finish()
+      },
+    },
+  })
+  addTicket(context, 'PY-2')
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await settle()
+    await context.builds.start('PY-2', 'hands-off')
+    await settle()
+    assert.deepEqual(order, ['start /auto/tickets/PY-1'])
+    assert.ok(context.posted.some((message) => message.threadTs === 'PY-2.ts' && /waiting for PY-1/.test(textOf(message))))
+    gate.resolve()
+    await context.builds.idle()
+    assert.deepEqual(order, ['start /auto/tickets/PY-1', 'end /auto/tickets/PY-1', 'start /auto/tickets/PY-2', 'end /auto/tickets/PY-2'])
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('a fix does not wait for another ticket’s build', async () => {
+  const gate = deferred()
+  const context = setup({
+    prs: [{ position: 1, title: 'Export' }],
+    skills: {
+      finisher: (options) => (options.cwd === '/auto/tickets/PY-1'
+        ? { ok: true, fixed: [], raised: [{ n: 1, finding: 'Missing check', analysis: 'a', file: 'a.ts:1' }], browser: 'done' }
+        : { ok: true, fixed: [], raised: [], browser: 'done' }),
+      work: (options) => (options.cwd === '/auto/tickets/PY-2' ? gate.promise.then(() => ({ ok: true, commits: 1 })) : { ok: true, commits: 1 }),
+    },
+  })
+  addTicket(context, 'PY-2')
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.start('PY-2', 'hands-off')
+    for (let tick = 0; tick < 20 && context.store.ticket('PY-1').phase !== 'ready-to-ship'; tick++) await settle()
+    const decision = context.store.pendingDecisions('PY-1').find((row) => row.subject === 'finding')
+    context.store.answerDecision(decision.id, { answer: 'fix:1', via: 'slack' })
+    await context.builds.fix('PY-1', 1)
+    for (let tick = 0; tick < 20 && !context.posted.some((message) => /Finding 1 fixed/.test(textOf(message))); tick++) await settle()
+    assert.ok(context.posted.some((message) => /Finding 1 fixed/.test(textOf(message))))
+    assert.ok(context.posted.some((message) => message.threadTs === '5.5' && optionsOf(message).includes('ship')))
+    assert.equal(context.store.ticket('PY-2').phase, 'building')
+    gate.resolve()
+    await context.builds.idle()
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('every step’s time is recorded', async () => {
+  const context = setup({ prs: [{ position: 1, title: 'Export' }] })
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    const steps = context.store.db.prepare('SELECT step, position, ok FROM build_steps ORDER BY id').all().map((row) => ({ ...row }))
+    assert.deepEqual(steps, [
+      { step: 'work', position: 1, ok: 1 },
+      { step: 'finisher', position: 1, ok: 1 },
+      { step: 'open-pr', position: 1, ok: 1 },
+      { step: 'test-ticket', position: null, ok: 1 },
+    ])
+    assert.ok(context.store.stepTimes('finisher').medianMinutes > 0)
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('skipped browser checks say how long the review step usually takes', async () => {
+  const context = setup({ prs: [{ position: 1, title: 'Export' }], portBusy: true, stepTimes: [4, 6, 8] })
+  try {
+    await context.builds.start('PY-1', 'hands-off')
+    await context.builds.idle()
+    assert.ok(context.posted.some((message) => /8888 busy for 30 minutes; the review step usually takes 6 min \(longest 8\)/.test(textOf(message))))
   } finally {
     context.cleanup()
   }

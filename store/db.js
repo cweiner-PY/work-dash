@@ -2,16 +2,18 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { artifactsArea } from './artifacts.js'
+import { buildStepsArea } from './build-steps.js'
 import { decisionsArea } from './decisions.js'
 import init from './migrations/001-init.js'
 import tickets from './migrations/002-tickets.js'
 import ticketBrief from './migrations/003-ticket-brief.js'
 import ticketShipDone from './migrations/004-ticket-ship-done.js'
+import buildSteps from './migrations/005-build-steps.js'
 import { runsArea } from './runs.js'
 import { slackArea } from './slack.js'
 import { ticketsArea } from './tickets.js'
 
-const MIGRATIONS = [init, tickets, ticketBrief, ticketShipDone]
+const MIGRATIONS = [init, tickets, ticketBrief, ticketShipDone, buildSteps]
 
 function migrate(db, timestamp) {
   db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)')
@@ -48,6 +50,7 @@ export function openStore(path, { now = () => new Date() } = {}) {
     ...slackArea(context),
     ...artifactsArea(context),
     ...ticketsArea(context),
+    ...buildStepsArea(context),
     close() {
       db.close()
     },

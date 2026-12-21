@@ -225,7 +225,7 @@ Slack needs creating. Both tokens are stripped from `GET /api/config`.
 
 Plan and approve works with the defaults. To change them, add
 `"plan": { "repos": { "PY": "PerformYard/PerformYard" }, "smallSteps": 5 }` (and any of
-`portWaitMinutes`, `planTimeoutMinutes`, `buildTimeoutMinutes`) under `automations`.
+`maxBuilds`, `portWaitMinutes`, `planTimeoutMinutes`, `buildTimeoutMinutes`) under `automations`.
 
 ### Keep it running
 

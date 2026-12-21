@@ -327,8 +327,12 @@ To Do, every 15 minutes on weekdays (`./bin/work-dash run plan-watch` to check n
   ticket to In Progress.
 - A build stacks one draft PR per subtask (branches named after the subtask key),
   running the plan's steps, `/ticket-finisher`, then `/open-pr` as a draft. Review
-  findings it can't safely fix itself come to the thread with Fix / Skip. It waits up
-  to 30 minutes for port 8888 before skipping browser checks. Branch sync leaves a
+  findings it can't safely fix itself come to the thread with Fix / Skip, and a Fix
+  waits only for its own ticket's build. Up to two builds run at once, each in its own
+  checkout; more queue. `/ticket-finisher` holds port 8888 for its browser checks, so
+  builds take turns at that step: one waits for the other to finish it, then runs. If
+  something else holds 8888 (your own `pydev`), it waits up to 30 minutes, then skips
+  browser checks and says how long that step usually takes. Branch sync leaves a
   building ticket's branches alone.
 - At the end, `/test-ticket` (and `/bug-notes` for bugs) draft the testing
   instructions, QA Impact and bug fields into `ship.md`. **Ship it** lists exactly what
@@ -340,9 +344,11 @@ To Do, every 15 minutes on weekdays (`./bin/work-dash run plan-watch` to check n
   mid-plan or mid-build leaves Re-plan or Continue in the thread.
 
 `GET /api/automations/state` lists tracked tickets and their phase (planned, building,
-code-review, testing, ready-to-merge…). Tune it under `automations.plan` in
+code-review, testing, ready-to-merge…), and how long each build step usually takes
+(median and longest of the last 20). Use those to tune it under `automations.plan` in
 `config.json`: `repos`, `smallSteps` (the step count under which Hands-off is
-suggested), `portWaitMinutes`, `planTimeoutMinutes`, `buildTimeoutMinutes`.
+suggested), `maxBuilds` (default 2), `portWaitMinutes`, `planTimeoutMinutes`,
+`buildTimeoutMinutes`.
 
 ```bash
 ./bin/work-dash run branch-sync      # run it now on the running server
