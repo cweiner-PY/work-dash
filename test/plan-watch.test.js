@@ -109,3 +109,10 @@ test('a stood-down ticket that qualifies again comes back once', async () => {
   assert.deepEqual(returned, ['PY-4'])
   assert.deepEqual(queued, [])
 })
+
+test('a ticket left as not mine is cleaned up when it goes Done', async () => {
+  const { store, deps, stoodDown } = harness({ items: [qualifying('PY-5', { statusCategory: 'Done' })] })
+  store.addTicket({ key: 'PY-5', repo: 'PerformYard/PerformYard', title: 't', phase: 'not-mine' })
+  await watchTickets(deps())
+  assert.deepEqual(stoodDown, [['PY-5', 'done']])
+})

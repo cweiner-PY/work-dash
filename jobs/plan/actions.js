@@ -186,7 +186,15 @@ async function ship(key, deps) {
   return {}
 }
 
-const HANDLERS = { approve, replan, 'open-session': openSession, refresh, ship }
+async function planAnyway(key, { store, notifier, wakePlans }) {
+  const ticket = store.ticket(key)
+  store.updateTicket(key, { phase: 'queued', error: null, brief: { ...(store.ticketBrief(key) ?? {}), planAnyway: true } })
+  await reply(notifier, ticket, 'Planning it anyway.')
+  wakePlans?.()
+  return {}
+}
+
+const HANDLERS = { approve, replan, 'open-session': openSession, refresh, ship, 'plan-anyway': planAnyway }
 
 export async function handleAction({ decisionId, option }, deps) {
   const { store } = deps

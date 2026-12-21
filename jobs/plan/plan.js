@@ -64,6 +64,25 @@ async function fail(key, error, { store, notifier, runId, sessionId }) {
   return { ok: false, phase: 'failed' }
 }
 
+async function notMine(key, reason, { store, notifier, runId, sessionId }) {
+  store.updateTicket(key, { phase: 'not-mine', error: reason, ...(sessionId ? { sessionId } : {}) })
+  const options = sessionId ? ['plan-anyway', 'open-session'] : ['plan-anyway']
+  const decisionId = store.addDecision({ runId, subject: 'not-mine', ticketKey: key, question: reason, status: 'pending', options })
+  const buttons = [
+    { label: 'Plan anyway', option: 'plan-anyway', primary: true },
+    ...(sessionId ? [{ label: 'Open session', option: 'open-session' }] : []),
+  ]
+  const ticket = store.ticket(key)
+  const text = `*${key}* · ${ticket.title ?? ''}\nLooks like this goes to another team: ${reason}\nNothing was planned. Plan anyway if it's yours.`
+  const posted = await postInThread(notifier, store, key, threadReply({ text, buttons, decisionId }))
+  if (posted?.ts) {
+    store.setDecisionMessage(decisionId, { channel: posted.channel, ts: posted.ts })
+    if (!ticket.slack_ts) store.updateTicket(key, { slackChannel: posted.channel, slackTs: posted.ts })
+  }
+  store.finishRun(runId, { status: 'ok', summary: { key, notMine: reason } })
+  return { ok: false, phase: 'not-mine' }
+}
+
 function prepareDocs({ config, key, repo, title, existing, previousDir, ticketFile }) {
   const target = existing?.dir ?? docsFolderFor(config, repo, key, title)
   if (previousDir && previousDir !== target && existsSync(previousDir) && !existsSync(join(previousDir, 'plan.md')) && !existsSync(target)) {
@@ -84,6 +103,7 @@ export async function planTicket(key, { config, store, notifier }, io = {}) {
     ensureCheckout = (ticket) => ensureTicketCheckout(ticket, config, { run }),
   } = io
   const runId = store.startRun({ automation: 'plan', trigger: 'queue' })
+  const planAnyway = store.ticketBrief(key)?.planAnyway === true
   store.updateTicket(key, { phase: 'planning', error: null })
   const context = { store, notifier, runId, sessionId: null }
   const timeoutMs = (config.automations.plan.planTimeoutMinutes ?? 30) * 60_000
@@ -113,7 +133,7 @@ export async function planTicket(key, { config, store, notifier }, io = {}) {
     store.updateTicket(key, { checkout, docsDir })
     if (existing?.hasPlan) break
     const spawned = await spawnSkill({
-      cwd: checkout, prompt: `/ticket-planner ${key} --unattended`, allowedTools: PLAN_ALLOWED_TOOLS,
+      cwd: checkout, prompt: `/ticket-planner ${key} --unattended${planAnyway ? ' --plan-anyway' : ''}`, allowedTools: PLAN_ALLOWED_TOOLS,
       addDirs: [config.docsDir], timeoutMs, logPath: logPath('planner'),
     })
     context.sessionId = spawned.sessionId ?? context.sessionId
@@ -123,6 +143,7 @@ export async function planTicket(key, { config, store, notifier }, io = {}) {
       store.updateTicket(key, { repo })
       continue
     }
+    if (spawned.result?.notMine) return notMine(key, spawned.result.reason ?? 'the ticket says so', context)
     const error = skillError('ticket-planner', spawned)
     if (error) return fail(key, error, context)
     planner = spawned.result
@@ -181,7 +202,7 @@ export async function planTicket(key, { config, store, notifier }, io = {}) {
   store.updateTicket(key, {
     phase: 'planned', docsDir, sessionId: context.sessionId, openQuestions: facts.openQuestions.length,
     suggestedMode: suggestion?.mode ?? null, slackChannel: thread?.channel ?? null, slackTs: thread?.ts ?? null,
-    brief: { facts, changes: scrutiny.changes ?? [], openQuestions: facts.openQuestions, suggestion },
+    brief: { facts, changes: scrutiny.changes ?? [], openQuestions: facts.openQuestions, suggestion, ...(planAnyway ? { planAnyway } : {}) },
   })
   store.finishRun(runId, { status: 'ok', summary: { key, steps: facts.steps, openQuestions: facts.openQuestions.length, changes: scrutiny.changes ?? [] } })
   return { ok: true, phase: 'planned' }

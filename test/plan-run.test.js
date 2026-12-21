@@ -387,3 +387,44 @@ test('the brief inputs are kept on the ticket and a re-plan supersedes the old a
     context.cleanup()
   }
 })
+
+test('a ticket the planner finds is going to another team gets why and Plan anyway, not a plan', async () => {
+  const context = setup({ planner: { ok: false, notMine: true, reason: 'notes.md: reassignment is owned by another team; hand off' } })
+  try {
+    const result = await planTicket('PY-1', context, context.io)
+    assert.deepEqual(result, { ok: false, phase: 'not-mine' })
+    const ticket = context.store.ticket('PY-1')
+    assert.equal(ticket.phase, 'not-mine')
+    assert.equal(ticket.error, 'notes.md: reassignment is owned by another team; hand off')
+    assert.equal(ticket.session_id, 'planner-session')
+    assert.equal(ticket.slack_ts, '1.0')
+    assert.equal(context.spawned.length, 1)
+    const message = context.posted.at(-1)
+    assert.match(textOf(message), /PY-1[\s\S]*Looks like this goes to another team[\s\S]*owned by another team/)
+    assert.deepEqual(actionIds(message).map((id) => id.split(':').slice(2).join(':')), ['plan-anyway', 'open-session'])
+    assert.equal(context.store.lastRun('plan').status, 'ok')
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('plan anyway asks the planner to skip the ownership check', async () => {
+  const context = setup({ scrutiny: okScrutiny() })
+  context.io.spawnSkill = async (options) => {
+    context.spawned.push(options)
+    if (options.prompt.startsWith('/ticket-planner')) {
+      writeFileSync(join(context.folder, 'plan.md'), '#\n')
+      return { code: 0, result: okPlanner(context.folder), sessionId: 's1' }
+    }
+    writeFileSync(join(context.folder, 'alternatives.md'), '#\n')
+    return { code: 0, result: okScrutiny(), sessionId: 's2' }
+  }
+  context.store.updateTicket('PY-1', { brief: { planAnyway: true } })
+  try {
+    await planTicket('PY-1', context, context.io)
+    assert.equal(context.spawned[0].prompt, '/ticket-planner PY-1 --unattended --plan-anyway')
+    assert.equal(context.store.ticket('PY-1').phase, 'planned')
+  } finally {
+    context.cleanup()
+  }
+})

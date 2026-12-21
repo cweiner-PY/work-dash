@@ -356,3 +356,17 @@ test('open-session names the window after the ticket and asks Claude not to rena
     context.cleanup()
   }
 })
+
+test('plan anyway queues the ticket again, remembers the choice and wakes the planner', async () => {
+  const context = setup({ phase: 'not-mine' })
+  const id = context.store.addDecision({ subject: 'not-mine', ticketKey: 'PY-1', question: 'not mine', status: 'pending', options: ['plan-anyway', 'open-session'] })
+  try {
+    await handleAction(click(id, 'plan-anyway'), context.deps)
+    assert.equal(context.store.ticket('PY-1').phase, 'queued')
+    assert.equal(context.store.ticketBrief('PY-1').planAnyway, true)
+    assert.equal(context.woken.length, 1)
+    assert.match(textOf(context.posted.at(-1)), /Planning it anyway/)
+  } finally {
+    context.cleanup()
+  }
+})

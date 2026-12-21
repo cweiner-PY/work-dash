@@ -317,6 +317,8 @@ To Do, every 15 minutes on weekdays (`./bin/work-dash run plan-watch` to check n
   `/ticket-planner --unattended`, then `/plan-scrutiny --unattended`. The plan and
   `alternatives.md` go in your usual docs folder. An existing `plan.md` is kept and
   only scrutinized. Logan work found in a PY ticket is re-planned in a Logan checkout.
+  If the ticket, its comments or your notes say it's going to another team, nothing
+  is planned: Slack says why, with **Plan anyway** and **Open session**.
 - You get a brief in Slack, one thread per ticket: what changes, the PR split, and
   the open questions in the thread. Buttons: **Open session** (resume the planning
   session in Terminal), **Refresh** (re-read `plan.md` after you edit it), **Approve**
