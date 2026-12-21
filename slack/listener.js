@@ -19,6 +19,8 @@ export function parseAction(envelope) {
     channel: payload.channel?.id ?? null,
     messageTs: payload.container?.message_ts ?? payload.message?.ts ?? null,
     responseUrl: payload.response_url ?? null,
+    messageText: payload.message?.text ?? null,
+    messageBlocks: payload.message?.blocks ?? null,
   }
 }
 

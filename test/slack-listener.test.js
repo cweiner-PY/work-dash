@@ -12,6 +12,7 @@ function envelopeWith(actionId, { userId = 'U1', envelopeId = 'e1' } = {}) {
       channel: { id: 'D1' },
       container: { message_ts: '1.1' },
       response_url: 'https://hooks.slack.com/actions/1',
+      message: { ts: '1.1', text: 'Finding 1', blocks: [{ type: 'section', text: { type: 'mrkdwn', text: 'Finding 1' } }] },
       actions: [{ action_id: actionId }],
     },
   }
@@ -65,6 +66,7 @@ test('parseAction splits decision id and option', () => {
   assert.deepEqual(action, {
     decisionId: 12, option: 'start:hands-off', userId: 'U1', channel: 'D1', messageTs: '1.1',
     responseUrl: 'https://hooks.slack.com/actions/1',
+    messageText: 'Finding 1', messageBlocks: [{ type: 'section', text: { type: 'mrkdwn', text: 'Finding 1' } }],
   })
   assert.equal(parseAction(envelopeWith('other:1')), null)
   assert.equal(parseAction(envelopeWith('decision:x:approve')), null)

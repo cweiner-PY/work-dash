@@ -196,7 +196,31 @@ async function planAnyway(key, { store, notifier, wakePlans }) {
 
 const HANDLERS = { approve, replan, 'open-session': openSession, refresh, ship, 'plan-anyway': planAnyway }
 
-export async function handleAction({ decisionId, option }, deps) {
+function chosenLabel(blocks, actionId, option) {
+  for (const block of blocks) {
+    const button = (block.elements ?? []).find((element) => element.action_id === actionId)
+    if (button) return button.text?.text ?? option
+  }
+  return option
+}
+
+async function closeThreadReply(action, decision, deps) {
+  const { channel, messageTs, messageBlocks, messageText, decisionId, option } = action
+  if (decision.subject === 'plan-brief' || !channel || !messageTs || !Array.isArray(messageBlocks)) return
+  const prefix = `decision:${decisionId}:`
+  const label = chosenLabel(messageBlocks, `${prefix}${option}`, option)
+  const time = (deps.now?.() ?? new Date()).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  const kept = messageBlocks.filter((block) => !(block.type === 'actions' && block.elements?.some((element) => element.action_id?.startsWith(prefix))))
+  const blocks = [...kept, { type: 'context', elements: [{ type: 'mrkdwn', text: `✓ ${label} · ${time}` }] }]
+  try {
+    await deps.notifier.update({ channel, ts: messageTs, text: messageText ?? label, blocks })
+  } catch (error) {
+    console.warn(`could not close decision ${decisionId}'s buttons: ${error.message}`)
+  }
+}
+
+export async function handleAction(action, deps) {
+  const { decisionId, option } = action
   const { store } = deps
   const decision = store.decision(decisionId)
   if (!decision) return { ephemeral: 'Already handled.' }
@@ -209,5 +233,6 @@ export async function handleAction({ decisionId, option }, deps) {
   }
   const answered = store.answerDecision(decisionId, { answer: option, via: 'slack' })
   if (!answered.ok) return { ephemeral: 'Already handled.' }
+  await closeThreadReply(action, decision, deps)
   return handler(decision.ticket_key, deps)
 }

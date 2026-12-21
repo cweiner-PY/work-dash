@@ -370,3 +370,56 @@ test('plan anyway queues the ticket again, remembers the choice and wakes the pl
     context.cleanup()
   }
 })
+
+function clickOn(decisionId, option, blocks) {
+  return { ...click(decisionId, option), channel: 'D1', messageTs: '8.8', messageText: 'Finding 2', messageBlocks: blocks }
+}
+
+const findingBlocks = (id) => [
+  { type: 'section', text: { type: 'mrkdwn', text: '*Finding 2* · PR 1 · should fix' } },
+  { type: 'actions', elements: ['fix:2', 'skip:2', 'open-session'].map((option, index) => ({ type: 'button', action_id: `decision:${id}:${option}`, text: { type: 'plain_text', text: ['Fix', 'Skip', 'Open session'][index] } })) },
+]
+
+test('a click that settles a thread reply redraws it without buttons, saying what was chosen', async () => {
+  const context = setup()
+  withBuilds(context)
+  context.deps.now = () => new Date('2026-12-21T17:15:00Z')
+  try {
+    const id = decisionFor(context, 'finding', ['fix:2', 'skip:2', 'open-session'])
+    await handleAction(clickOn(id, 'fix:2', findingBlocks(id)), context.deps)
+    const redrawn = context.updated.at(-1)
+    assert.equal(redrawn.channel, 'D1')
+    assert.equal(redrawn.ts, '8.8')
+    assert.equal(redrawn.text, 'Finding 2')
+    assert.deepEqual(redrawn.blocks, [
+      { type: 'section', text: { type: 'mrkdwn', text: '*Finding 2* · PR 1 · should fix' } },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: `✓ Fix · ${new Date('2026-12-21T17:15:00Z').toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}` }] },
+    ])
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('open session on a thread reply keeps its buttons', async () => {
+  const context = setup()
+  withBuilds(context)
+  try {
+    const id = decisionFor(context, 'finding', ['fix:2', 'skip:2', 'open-session'])
+    await handleAction(clickOn(id, 'open-session', findingBlocks(id)), context.deps)
+    assert.equal(context.updated.length, 0)
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('the plan brief is not redrawn this way: its own handlers redraw it', async () => {
+  const context = setup()
+  withBuilds(context)
+  context.store.db.prepare("UPDATE decisions SET options = '[\"open-session\",\"start:checkpoints\"]' WHERE id = ?").run(context.decisionId)
+  try {
+    await handleAction(clickOn(context.decisionId, 'start:checkpoints', findingBlocks(context.decisionId)), context.deps)
+    assert.ok(context.updated.every((message) => !message.blocks.some((block) => block.type === 'context' && /✓/.test(block.elements[0].text))))
+  } finally {
+    context.cleanup()
+  }
+})
