@@ -123,7 +123,14 @@ export function createReviewActions({ config, store, notifier, resolver, replies
       resolver.retry(repo, prNumber)
       return {}
     }
-    return { ephemeral: 'That button isn’t available here.' }
+    if (option === 'post-replies') await replies.post(repo, prNumber)
+    else if (option === 'post-again') await replies.post(repo, prNumber, { only: subject.only })
+    else if (option === 'redraft') await replies.draft(repo, prNumber)
+    else if (option === 'rerequest') await replies.rerequest(repo, prNumber, { reviewers: subject.reviewers })
+    else if (option === 'not-now') {
+      if (decision.subject === 'review-rerequest') await replies.settle(repo, prNumber)
+    } else return { ephemeral: 'That button isn’t available here.' }
+    return {}
   }
 
   async function handle(action) {

@@ -25,6 +25,7 @@ function setup({ fix = async () => ({ code: 0, result: { ok: true, commit: 'abc1
   const launched = []
   const drafted = []
   const retried = []
+  const calls = []
   const actions = createReviewActions(
     {
       config: { docsDir: '/docs', automations: { logsDir: '/logs' } },
@@ -34,7 +35,12 @@ function setup({ fix = async () => ({ code: 0, result: { ok: true, commit: 'abc1
         update: async (message) => { updated.push(message); return { ok: true } },
       },
       resolver: { retry: (repo, prNumber) => { retried.push([repo, prNumber]); return true } },
-      replies: { draft: async (repo, prNumber) => { drafted.push([repo, prNumber]) } },
+      replies: {
+        draft: async (repo, prNumber) => { drafted.push([repo, prNumber]) },
+        post: async (repo, prNumber, options = {}) => { calls.push(['post', repo, prNumber, options]) },
+        rerequest: async (repo, prNumber, options = {}) => { calls.push(['rerequest', repo, prNumber, options]) },
+        settle: async (repo, prNumber) => { calls.push(['settle', repo, prNumber]) },
+      },
     },
     {
       run: async () => ({ code: 0, stdout: '', stderr: '' }),
@@ -43,7 +49,7 @@ function setup({ fix = async () => ({ code: 0, result: { ok: true, commit: 'abc1
       now: () => new Date('2026-12-21T14:05:00Z'),
     },
   )
-  return { store, actions, card, posted, updated, spawned, launched, drafted, retried }
+  return { store, actions, card, posted, updated, spawned, launched, drafted, retried, calls }
 }
 
 const click = (decisionId, option) => ({
@@ -139,4 +145,28 @@ test('retry on a failed round runs the resolver again', async () => {
   const decisionId = store.addDecision({ subject: 'review-failed', ticketKey: 'PY-10', question: JSON.stringify({ repo: REPO, prNumber: 8392 }), status: 'pending', options: ['retry', 'open-session'] })
   await actions.handle(click(decisionId, 'retry'))
   assert.deepEqual(retried, [[REPO, 8392]])
+})
+
+const prDecision = (store, subject, options, extra = {}) => store.addDecision({ subject, ticketKey: 'PY-10', question: JSON.stringify({ repo: REPO, prNumber: 8392, ...extra }), status: 'pending', options })
+
+test('post replies, post again and retry drafting go to the replies step', async () => {
+  const { store, actions, calls, drafted } = setup()
+  await actions.handle(click(prDecision(store, 'review-replies', ['post-replies', 'open-session']), 'post-replies'))
+  await actions.handle(click(prDecision(store, 'review-replies', ['post-again', 'open-session'], { only: [4] }), 'post-again'))
+  await actions.handle(click(prDecision(store, 'review-replies', ['redraft', 'open-session']), 'redraft'))
+  assert.deepEqual(calls, [['post', REPO, 8392, {}], ['post', REPO, 8392, { only: [4] }]])
+  assert.deepEqual(drafted, [[REPO, 8392]])
+})
+
+test('re-request sends the offered reviewers, and Not now settles the PR', async () => {
+  const { store, actions, calls } = setup()
+  await actions.handle(click(prDecision(store, 'review-rerequest', ['rerequest', 'not-now'], { reviewers: ['pbernius-py'] }), 'rerequest'))
+  await actions.handle(click(prDecision(store, 'review-rerequest', ['rerequest', 'not-now'], { reviewers: ['pbernius-py'] }), 'not-now'))
+  assert.deepEqual(calls, [['rerequest', REPO, 8392, { reviewers: ['pbernius-py'] }], ['settle', REPO, 8392]])
+})
+
+test('Not now on Ready to Test does nothing else', async () => {
+  const { store, actions, calls } = setup()
+  assert.deepEqual(await actions.handle(click(prDecision(store, 'ready-to-test', ['move', 'not-now']), 'not-now')), {})
+  assert.deepEqual(calls, [])
 })

@@ -55,3 +55,16 @@ export function commentButtons(comment) {
     ],
   }
 }
+
+const REPLY_PREVIEW = 600
+
+export function repliesMessage({ replies, pulledNote = false, branch, file }) {
+  const lines = [`*Proposed replies* · ${replies.length}`]
+  for (const entry of replies) {
+    const body = entry.body.length > REPLY_PREVIEW ? `${entry.body.slice(0, REPLY_PREVIEW - 1)}…` : entry.body
+    lines.push(`*#${entry.n}*\n${quoted(body)}`)
+  }
+  lines.push(`Drafts are in \`${file}\`. Edit it first to change what gets posted.`)
+  if (pulledNote) lines.push(`Fixes were pushed from work-dash's copy; pull ${branch} in your checkout before working on it.`)
+  return lines.join('\n')
+}
