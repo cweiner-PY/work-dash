@@ -81,9 +81,9 @@ test('current PR runs no gh', async () => {
   assert.equal(outcome.summary.current, 1)
 })
 
-test('behind and mergeable calls gh pr update-branch and records updated', async () => {
+test('behind and mergeable updates the branch through REST, pinned to the head it saw, and records updated', async () => {
   const outcome = await sync([{ pr: pr(1) }])
-  assert.ok(outcome.fake.ran(`gh pr update-branch 1 --repo ${REPO}`))
+  assert.ok(outcome.fake.ran(`gh api repos/${REPO}/pulls/1/update-branch -X PUT -f expected_head_sha=sha1`))
   assert.equal(outcome.items[0].outcome, 'updated')
   assert.deepEqual(outcome.events.map((event) => event.kind), ['gathered', 'update_branch', 'pushed'])
   assert.equal(outcome.summary.updated, 1)
@@ -92,7 +92,7 @@ test('behind and mergeable calls gh pr update-branch and records updated', async
 })
 
 test('a failed gh pr update-branch is a failed item with the reason', async () => {
-  const outcome = await sync([{ pr: pr(1) }], { replies: { 'pr update-branch': { code: 1, stderr: 'HTTP 422: head branch is protected' } } })
+  const outcome = await sync([{ pr: pr(1) }], { replies: { 'pulls/1/update-branch': { code: 1, stderr: 'gh: head branch is protected (HTTP 422)' } } })
   assert.equal(outcome.items[0].outcome, 'failed')
   assert.match(JSON.parse(outcome.items[0].detail).reason, /422/)
   assert.equal(outcome.store.lastRun('branch-sync').status, 'partial')
@@ -105,7 +105,7 @@ test('in-use slot is skipped and touches nothing', async () => {
   assert.equal(outcome.items[0].outcome, 'in_use')
   assert.deepEqual(JSON.parse(outcome.items[0].detail), { slot: 'PY-2', reason: 'local changes' })
   assert.ok(!outcome.fake.ran('update-branch'))
-  assert.ok(!outcome.fake.ran('pull'))
+  assert.ok(!outcome.fake.ran('pull --ff-only'))
 })
 
 function seedNeedsYou(store, { baseHead = 'base1', stillSince } = {}) {
@@ -179,14 +179,14 @@ test('a slot that cannot fast-forward is left behind and said so', async () => {
 test('dry run calls no gh and no git that writes', async () => {
   const outcome = await sync([{ pr: pr(1), slotDir: '/Users/me/Work/PY-1' }], { dry: true })
   assert.ok(!outcome.fake.ran('update-branch'))
-  assert.ok(!outcome.fake.ran('pull'))
+  assert.ok(!outcome.fake.ran('pull --ff-only'))
   assert.equal(outcome.items[0].outcome, 'updated')
   assert.equal(JSON.parse(outcome.items[0].detail).dry, true)
   assert.equal(outcome.watched.length, 0)
 })
 
 test('an exception in one target marks it failed and the run continues', async () => {
-  const outcome = await sync([{ pr: pr(1) }, { pr: pr(2) }], { replies: { 'update-branch 1 ': new Error('boom') } })
+  const outcome = await sync([{ pr: pr(1) }, { pr: pr(2) }], { replies: { 'pulls/1/update-branch': new Error('boom') } })
   assert.equal(outcome.items[0].outcome, 'failed')
   assert.equal(JSON.parse(outcome.items[0].detail).reason, 'boom')
   assert.equal(outcome.items[1].outcome, 'updated')
@@ -196,7 +196,7 @@ test('an exception in one target marks it failed and the run continues', async (
 test('a PR still under an earlier run’s CI watch is excluded and untouched', async () => {
   const outcome = await sync([{ pr: pr(1) }, { pr: pr(2) }], { watching: new Set([`${REPO}#1`]) })
   assert.deepEqual(outcome.items.map((item) => item.pr_number), [2])
-  assert.ok(!outcome.fake.ran('update-branch 1 '))
+  assert.ok(!outcome.fake.ran('pulls/1/update-branch'))
   const gathered = JSON.parse(outcome.events[0].payload)
   assert.deepEqual(gathered.excluded, [{ ticketKey: 'PY-1', prNumber: 1, reason: 'ci watch in progress' }])
 })
@@ -311,7 +311,7 @@ test('a slot that moved to another branch during the run is not pulled', async (
   const outcome = await sync([{ pr: pr(1), slotDir: '/Users/me/Work/PY-1' }], {
     replies: { 'branch --show-current': { stdout: 'py-other\n' } },
   })
-  assert.ok(!outcome.fake.ran('pull'))
+  assert.ok(!outcome.fake.ran('pull --ff-only'))
   const behind = outcome.events.find((event) => event.kind === 'slot_left_behind')
   assert.deepEqual(JSON.parse(behind.payload), { slot: 'PY-1', error: 'slot is on py-other now' })
 })
@@ -323,13 +323,13 @@ test('a slot that became dirty during the run is not pulled', async () => {
     store,
     replies: { 'status --porcelain': { get stdout() { statusCalls++; return statusCalls > 1 ? ' M a.ts\n' : '' } } },
   })
-  assert.ok(!outcome.fake.ran('pull'))
+  assert.ok(!outcome.fake.ran('pull --ff-only'))
   assert.ok(outcome.events.some((event) => event.kind === 'slot_left_behind'))
 })
 
 test('an update-branch refused for a conflict goes to resolve', async () => {
   const outcome = await sync([{ pr: pr(1) }], {
-    replies: { 'update-branch': { code: 1, stderr: 'GraphQL: merge conflict between base and head (updatePullRequestBranch)' } },
+    replies: { 'update-branch': { code: 1, stderr: 'gh: merge conflict between base and head (HTTP 422)' } },
   })
   assert.deepEqual(outcome.resolved.map((target) => target.prNumber), [1])
   assert.equal(outcome.items[0].outcome, 'conflict_resolved')
@@ -338,6 +338,6 @@ test('an update-branch refused for a conflict goes to resolve', async () => {
 test('a PR whose branch a plan build is working on is excluded and untouched', async () => {
   const outcome = await sync([{ pr: pr(1) }, { pr: pr(2) }], { busyBranches: () => new Set([`${REPO}#py-1`]) })
   assert.deepEqual(outcome.items.map((item) => item.pr_number), [2])
-  assert.ok(!outcome.fake.ran('update-branch 1 '))
+  assert.ok(!outcome.fake.ran('pulls/1/update-branch'))
   assert.deepEqual(JSON.parse(outcome.events[0].payload).excluded, [{ ticketKey: 'PY-1', prNumber: 1, reason: 'build running' }])
 })

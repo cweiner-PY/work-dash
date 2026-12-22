@@ -15,15 +15,27 @@ const FIX_TIMEOUT = 20 * 60_000
 
 const output = (result) => (result.stderr || result.stdout || `exit ${result.code}`).trim().slice(0, 300)
 
+const RUN_BUCKETS = { success: 'pass', skipped: 'skipping', neutral: 'skipping', cancelled: 'cancel' }
+const STATUS_BUCKETS = { success: 'pass', pending: 'pending', failure: 'fail', error: 'fail' }
+
+const tsvLines = (stdout) => stdout.split('\n').filter(Boolean).map((line) => line.split('\t'))
+
+function checkRunBucket(status, conclusion) {
+  if (status !== 'completed') return 'pending'
+  return RUN_BUCKETS[conclusion] ?? 'fail'
+}
+
 async function readChecks(target, run) {
-  const result = await run('gh', [
-    'pr', 'checks', String(target.prNumber), '--repo', target.repo, '--json', 'name,state,bucket,link,workflow',
-  ])
-  try {
-    return JSON.parse(result.stdout)
-  } catch {
-    return /no checks reported/i.test(`${result.stderr}\n${result.stdout}`) ? [] : null
-  }
+  const head = await run('gh', ['api', `repos/${target.repo}/pulls/${target.prNumber}`, '--jq', '.head.sha'])
+  const sha = head.code === 0 ? head.stdout.trim() : ''
+  if (!sha) return null
+  const runs = await run('gh', ['api', `repos/${target.repo}/commits/${sha}/check-runs`, '--paginate', '--jq', '.check_runs[] | [.name, .status, (.conclusion // ""), (.html_url // "")] | @tsv'])
+  const statuses = await run('gh', ['api', `repos/${target.repo}/commits/${sha}/status`, '--jq', '.statuses[] | [.context, .state, (.target_url // "")] | @tsv'])
+  if (runs.code !== 0 || statuses.code !== 0) return null
+  return [
+    ...tsvLines(runs.stdout).map(([name, status, conclusion, link]) => ({ name, bucket: checkRunBucket(status, conclusion), link: link || null })),
+    ...tsvLines(statuses.stdout).map(([name, state, link]) => ({ name, bucket: STATUS_BUCKETS[state] ?? 'pending', link: link || null })),
+  ]
 }
 
 function tryFix(target, failed, files, context) {

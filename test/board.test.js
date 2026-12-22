@@ -218,3 +218,11 @@ test('skills are evaluated per branch, against that branch\'s own checkout', asy
   assert.deepEqual(byBranch.get('PY-12746-catalog-pr2-agent-suggestions'), ['commit-and-push'],
     'dirty, so it does')
 })
+
+test('a forced board build forces the GitHub collector too', async () => {
+  const seen = []
+  const deps = { ...okDeps(), fetchGithub: async (given, options) => { seen.push(options?.force); return { prs: [], errors: [] } } }
+  await buildBoard(config, deps)
+  await buildBoard(config, { ...deps, forceGithub: true })
+  assert.deepEqual(seen, [false, true])
+})

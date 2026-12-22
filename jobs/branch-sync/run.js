@@ -32,7 +32,8 @@ async function resolve(target, context) {
 
 async function update(target, context) {
   const { store, runId, itemId, run, dry } = context
-  const args = ['pr', 'update-branch', String(target.prNumber), '--repo', target.repo]
+  const args = ['api', `repos/${target.repo}/pulls/${target.prNumber}/update-branch`, '-X', 'PUT']
+  if (target.headSha) args.push('-f', `expected_head_sha=${target.headSha}`)
   if (dry) {
     store.addEvent(runId, itemId, 'would_run', { command: ['gh', ...args].join(' ') })
     return { outcome: 'updated', detail: { dry: true } }

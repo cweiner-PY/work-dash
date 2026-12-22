@@ -3,7 +3,7 @@ import { join as joinItems } from './join.js'
 import { assignLanes, isMinePr } from './lanes.js'
 import { extractKey } from './util/key.js'
 import { fetchPrimary as jiraPrimary, fetchByKeys as jiraByKeys, fetchSubtasks as jiraSubtasks } from './collect/jira.js'
-import { fetchGithub as ghFetch } from './collect/github.js'
+import { createGithubCollector } from './collect/github.js'
 import { collectSlots as slotsFetch } from './collect/slots.js'
 import { collectPlans as plansFetch } from './collect/plans.js'
 import { evalPredicate } from './util/predicate.js'
@@ -72,13 +72,16 @@ const source = (r, count, partial = []) => ({
   count,
 })
 
+const collectGithub = createGithubCollector()
+
 export async function buildBoard(config, deps = {}) {
   const {
     now = () => new Date(),
     fetchPrimary = jiraPrimary,
     fetchByKeys = jiraByKeys,
     fetchSubtasks = jiraSubtasks,
-    fetchGithub = ghFetch,
+    fetchGithub = collectGithub,
+    forceGithub = false,
     collectSlots = slotsFetch,
     collectPlans = plansFetch,
   } = deps
@@ -86,7 +89,7 @@ export async function buildBoard(config, deps = {}) {
   // Independent collectors run concurrently; each is individually guarded.
   const [jiraR, ghR, slotR, planR] = await Promise.all([
     guarded(() => fetchPrimary(config), []),
-    guarded(() => fetchGithub(config), { prs: [], errors: [] }),
+    guarded(() => fetchGithub(config, { force: forceGithub }), { prs: [], errors: [] }),
     guarded(() => collectSlots(config), { slots: [], errors: [] }),
     guarded(() => collectPlans(config), { plans: [], errors: [] }),
   ])

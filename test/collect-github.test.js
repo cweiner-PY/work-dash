@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { parseRequiredChecks, normalizePr, fetchGithub, hasHumanReviewFeedback,
          parseBaseCompare, parsePrSearch, searchQueries, latestChangesRequestedAt,
-         countOpenThreads } from '../collect/github.js'
+         countOpenThreads, PR_QUERY, createGithubCollector } from '../collect/github.js'
 import { mergeGateFor } from '../lanes.js'
 
 const fx = (n) => JSON.parse(readFileSync(new URL(`./fixtures/${n}`, import.meta.url), 'utf8'))
@@ -210,6 +210,7 @@ const prNode = (o) => ({
   reviewDecision: o.reviewDecision ?? null, mergeStateStatus: o.mergeStateStatus ?? null,
   updatedAt: o.updatedAt ?? null,
   headRefName: o.headRefName ?? 'b',
+  headRefOid: o.headSha ?? 'head1', baseRefOid: o.baseSha ?? 'base1',
   // `in` rather than ?? so a test can assert the missing-base-ref path.
   ...('baseRefName' in o ? { baseRefName: o.baseRefName } : { baseRefName: 'master' }),
   repository: { nameWithOwner: o.repo ?? 'O/R' },
@@ -545,4 +546,87 @@ test('normalizePr with no reviews has no review time and no reviewers', () => {
   const pr = normalizePr({ number: 1 }, { mine: true, myLogin: 'me' })
   assert.equal(pr.lastReviewAt, null)
   assert.deepEqual(pr.reviewers, [])
+})
+
+// --- GraphQL budget ----------------------------------------------------------------------
+
+test('the PR search asks for review threads on your own PRs only, 50 per PR', () => {
+  const mineLine = PR_QUERY.split('\n').find((line) => line.includes('mine: search'))
+  const reviewLine = PR_QUERY.split('\n').find((line) => line.includes('reviewRequested: search'))
+  assert.match(mineLine, /\.\.\.threads/)
+  assert.doesNotMatch(reviewLine, /threads/)
+  assert.match(PR_QUERY, /reviewThreads\(first:50\)/)
+  assert.match(PR_QUERY, /baseRefOid/)
+})
+
+test('normalizePr keeps the base commit so a comparison can be reused', () => {
+  assert.equal(normalizePr({ number: 1, baseRefOid: 'base9' }, { mine: true, myLogin: 'me' }).baseSha, 'base9')
+})
+
+function budgetRun({ checks = '[]' } = {}) {
+  const calls = { compare: 0, checks: 0, search: 0 }
+  let shas = { headSha: 'head1', baseSha: 'base1' }
+  let checksOut = checks
+  const run = async (cmd, args) => {
+    if (isSearch(args)) {
+      calls.search += 1
+      return { code: 0, stdout: searchResponse({ mine: [{ number: 704, repo: 'PerformYard/Logan', headRefName: 'feat/x', ...shas }] }), stderr: '' }
+    }
+    if (isCompare(args)) { calls.compare += 1; return { code: 0, stdout: compareFx('gh-compare-7230.json'), stderr: '' } }
+    calls.checks += 1
+    return { code: 0, stdout: checksOut, stderr: '' }
+  }
+  return { run, calls, move: (next) => { shas = { ...shas, ...next } }, setChecks: (next) => { checksOut = next } }
+}
+
+test('a comparison is reused until the head or base commit moves', async () => {
+  const fake = budgetRun()
+  const cache = { compare: new Map(), checks: new Map() }
+  await fetchGithub(CONFIG, { run: fake.run, cache })
+  const { prs } = await fetchGithub(CONFIG, { run: fake.run, cache })
+  assert.equal(fake.calls.compare, 1)
+  assert.equal(prs[0].baseCompare.behind, 24)
+  fake.move({ baseSha: 'base2' })
+  await fetchGithub(CONFIG, { run: fake.run, cache })
+  assert.equal(fake.calls.compare, 2)
+  fake.move({ headSha: 'head2' })
+  await fetchGithub(CONFIG, { run: fake.run, cache })
+  assert.equal(fake.calls.compare, 3)
+})
+
+test('finished required checks are reused for 10 minutes on the same head; pending ones are read every time', async () => {
+  const finished = JSON.stringify([{ name: 'Test Status', state: 'SUCCESS', link: 'l' }])
+  const pending = JSON.stringify([{ name: 'Test Status', state: 'PENDING', link: 'l' }])
+  let clock = 0
+  const fake = budgetRun({ checks: pending })
+  const cache = { compare: new Map(), checks: new Map() }
+  const now = () => clock
+  await fetchGithub(CONFIG, { run: fake.run, cache, now })
+  await fetchGithub(CONFIG, { run: fake.run, cache, now })
+  assert.equal(fake.calls.checks, 2)
+  fake.setChecks(finished)
+  await fetchGithub(CONFIG, { run: fake.run, cache, now })
+  clock = 9 * 60_000
+  const { prs } = await fetchGithub(CONFIG, { run: fake.run, cache, now })
+  assert.equal(fake.calls.checks, 3)
+  assert.deepEqual(prs[0].requiredChecks.failing, [])
+  clock = 11 * 60_000
+  await fetchGithub(CONFIG, { run: fake.run, cache, now })
+  assert.equal(fake.calls.checks, 4)
+  fake.move({ headSha: 'head2' })
+  await fetchGithub(CONFIG, { run: fake.run, cache, now })
+  assert.equal(fake.calls.checks, 5)
+})
+
+test('the GitHub collector reuses its last result for 3 minutes unless forced', async () => {
+  let clock = 0
+  const fetched = []
+  const collect = createGithubCollector({ now: () => clock, fetch: async (config, options) => { fetched.push(options.cache); return { prs: [fetched.length], errors: [] } } })
+  assert.deepEqual((await collect(CONFIG)).prs, [1])
+  clock = 2 * 60_000
+  assert.deepEqual((await collect(CONFIG)).prs, [1])
+  assert.deepEqual((await collect(CONFIG, { force: true })).prs, [2])
+  clock = 6 * 60_000
+  assert.deepEqual((await collect(CONFIG)).prs, [3])
+  assert.ok(fetched[0] instanceof Object && fetched[0] === fetched[2], 'one per-PR cache lives across collections')
 })

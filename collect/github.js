@@ -10,18 +10,20 @@ import { run as defaultRun } from '../util/run.js'
 // and an empty-but-known list is exactly what mergeGateFor treats as passing. Trading a
 // silently permissive merge gate for 1.4s is not a trade worth making, so `gh pr checks
 // --required` stays.
-const PR_QUERY = `query($mine:String!,$review:String!,$first:Int!){
-  mine: search(query:$mine, type:ISSUE, first:$first){ nodes{ ...pr } }
+export const PR_QUERY = `query($mine:String!,$review:String!,$first:Int!){
+  mine: search(query:$mine, type:ISSUE, first:$first){ nodes{ ...pr ...threads } }
   reviewRequested: search(query:$review, type:ISSUE, first:$first){ nodes{ ...pr } }
 }
 fragment pr on PullRequest {
   number title url isDraft mergeable reviewDecision mergeStateStatus updatedAt
-  headRefName headRefOid baseRefName
+  headRefName headRefOid baseRefName baseRefOid
   repository { nameWithOwner }
   author { login }
   reviews(last:50){ nodes{ state submittedAt author{ login } authorAssociation } }
   commits(last:1){ nodes{ commit{ committedDate } } }
-  reviewThreads(first:100){ nodes{ isResolved comments(last:1){ nodes{ author{ login } } } } }
+}
+fragment threads on PullRequest {
+  reviewThreads(first:50){ nodes{ isResolved comments(last:1){ nodes{ author{ login } } } } }
 }`
 
 // Search caps out well below this in practice; the warning below fires if it ever doesn't.
@@ -133,7 +135,7 @@ export function latestChangesRequestedAt(reviews) {
 // supersedes whatever threads are still technically open — and nothing about an approved PR
 // is waiting on a comment.
 //
-// `first: 100` caps it. A PR with more open threads than that has bigger problems than an
+// `first: 50` caps it. A PR with more open threads than that has bigger problems than an
 // undercount, and undercounting is the quiet direction rather than the alarming one.
 export function countOpenThreads(node, myLogin) {
   if (node?.reviewDecision === 'APPROVED') return 0
@@ -156,6 +158,7 @@ export function normalizePr(node, { mine, myLogin }) {
     // Lets a DETACHED local checkout be identified as holding this PR — see join.js.
     headSha: node.headRefOid ?? null,
     baseRefName: node.baseRefName ?? null,
+    baseSha: node.baseRefOid ?? null,
     reviewDecision: node.reviewDecision ?? null,
     mergeable: node.mergeable ?? null,
     isDraft: Boolean(node.isDraft),
@@ -210,7 +213,23 @@ export function parsePrSearch(stdout) {
   return { mine: nodes('mine'), review: nodes('reviewRequested') }
 }
 
-export async function fetchGithub(config, { run = defaultRun } = {}) {
+const CHECKS_REUSE_MS = 10 * 60_000
+const GITHUB_REUSE_MS = 3 * 60_000
+
+const prKey = (pr) => `${pr.repo}#${pr.number}`
+
+export function createGithubCollector({ fetch = fetchGithub, ttlMs = GITHUB_REUSE_MS, now = Date.now } = {}) {
+  const cache = { compare: new Map(), checks: new Map() }
+  let last = null
+  return async (config, { force = false } = {}) => {
+    if (!force && last && now() - last.at < ttlMs) return last.result
+    const result = await fetch(config, { cache, now })
+    last = { at: now(), result }
+    return result
+  }
+}
+
+export async function fetchGithub(config, { run = defaultRun, cache = null, now = Date.now } = {}) {
   const prs = []
   const errors = []
   const myLogin = config.githubLogin
@@ -245,6 +264,11 @@ export async function fetchGithub(config, { run = defaultRun } = {}) {
   // The two enrichment passes are independent of each other, so they run concurrently
   // rather than one after the other — they were costing ~1.4s and ~0.5s in series.
   const requiredChecksPass = () => Promise.all(prs.map(async (pr) => {
+    const kept = cache?.checks.get(prKey(pr))
+    if (kept && pr.headSha && kept.headSha === pr.headSha && now() - kept.at < CHECKS_REUSE_MS) {
+      pr.requiredChecks = kept.result
+      return
+    }
     const r = await run('gh', ['pr', 'checks', String(pr.number), '--repo', pr.repo,
                                '--required', '--json', 'name,state,link'])
     // gh exits non-zero when any check is FAILING, so parse stdout regardless of code.
@@ -270,12 +294,21 @@ export async function fetchGithub(config, { run = defaultRun } = {}) {
         `${r.stderr.trim() || `exit ${r.code}`}`
       )
     }
+    const checks = pr.requiredChecks
+    if (cache && pr.headSha && checks.known && (checks.pending ?? []).length === 0) {
+      cache.checks.set(prKey(pr), { headSha: pr.headSha, at: now(), result: checks })
+    }
   }))
 
   // How far behind its base each of the user's OWN PRs is — the signal update-branch
   // actually needs. Own PRs only: a colleague's review-requested PR has no update-branch
   // button (see myPrOf in lanes.js), so a call for it would be a wasted round trip.
   const baseComparePass = () => Promise.all(prs.filter((pr) => pr.isMine).map(async (pr) => {
+    const kept = cache?.compare.get(prKey(pr))
+    if (kept && pr.headSha && pr.baseSha && kept.headSha === pr.headSha && kept.baseSha === pr.baseSha) {
+      pr.baseCompare = kept.result
+      return
+    }
     const [owner, name] = pr.repo.split('/')
     if (!owner || !name || !pr.baseRefName || !pr.headRefName) {
       errors.push(`cannot compare ${pr.repo}#${pr.number} with its base: missing ref names`)
@@ -291,7 +324,11 @@ export async function fetchGithub(config, { run = defaultRun } = {}) {
     // carry a usable answer — so parse stdout first and judge on what it contains,
     // exactly as the required-checks read above does.
     const parsed = parseBaseCompare(r.stdout)
-    if (parsed.known) { pr.baseCompare = parsed; return }
+    if (parsed.known) {
+      pr.baseCompare = parsed
+      cache?.compare.set(prKey(pr), { headSha: pr.headSha, baseSha: pr.baseSha, result: parsed })
+      return
+    }
     errors.push(
       `could not compare ${pr.repo}#${pr.number} (${pr.baseRefName}...${pr.headRefName}) : ` +
       `${r.stderr.trim() || `exit ${r.code}`}`

@@ -40,6 +40,7 @@ try {
 }
 
 let cache = { at: 0, board: null }
+let githubStale = false
 // Deliberately separate from the cache: an action invalidates cache.board, and if the
 // notifier read its baseline from there, every action would blind it to whatever entered
 // needs-you before the following collection. This survives invalidation.
@@ -47,7 +48,9 @@ let lastItems = null
 
 async function board({ force = false } = {}) {
   if (!force && cache.board && Date.now() - cache.at < CACHE_MS) return cache.board
-  const next = await buildBoard(config)
+  const forceGithub = force || githubStale
+  githubStale = false
+  const next = await buildBoard(config, { forceGithub })
   cache = { at: Date.now(), board: next }
   // Fired here because this is the single place a real collection happens, so it runs once
   // per collection however many clients or polls asked for one. Never awaited and never
@@ -171,7 +174,7 @@ const server = createServer(async (req, res) => {
 
     const route = routes.get(`${req.method} ${url.pathname}`)
     if (route) {
-      const result = await route(await readBody(req), { config, invalidate: () => { cache.board = null } })
+      const result = await route(await readBody(req), { config, invalidate: () => { cache.board = null; githubStale = true } })
       return json(res, result.ok ? 200 : 400, result)
     }
 

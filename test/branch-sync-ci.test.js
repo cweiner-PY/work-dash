@@ -11,16 +11,27 @@ const target = { repo: REPO, ticketKey: 'PY-1', prNumber: 7701, head: 'py-1', he
 
 const check = (name, bucket, extra = {}) => ({ name, state: bucket.toUpperCase(), bucket, link: `https://ci/${name}`, workflow: 'CI', ...extra })
 
+const RUN_STATE = {
+  pass: ['completed', 'success'], fail: ['completed', 'failure'], pending: ['in_progress', ''],
+  skipping: ['completed', 'skipped'], cancel: ['completed', 'cancelled'],
+}
+const checkRunLine = (entry) => [entry.name, ...RUN_STATE[entry.bucket], entry.link].join('\t')
+
 function fakeRun(pollReplies, extra = {}) {
   const calls = []
   let poll = 0
   const run = async (cmd, args, options = {}) => {
     const line = [cmd, ...args].join(' ')
     calls.push({ line, cwd: options.cwd })
-    if (line.startsWith('gh pr checks')) {
+    if (line.startsWith(`gh api repos/${REPO}/pulls/7701 `)) return { code: 0, stdout: 'sha9\n', stderr: '' }
+    if (line.startsWith(`gh api repos/${REPO}/commits/sha9/check-runs`)) {
       const checks = pollReplies[Math.min(poll, pollReplies.length - 1)]
       poll++
-      return { code: 0, stdout: JSON.stringify(checks), stderr: '' }
+      return { code: 0, stdout: checks.filter((entry) => !entry.status).map(checkRunLine).join('\n'), stderr: '' }
+    }
+    if (line.startsWith(`gh api repos/${REPO}/commits/sha9/status`)) {
+      const checks = pollReplies[Math.min(poll - 1, pollReplies.length - 1)]
+      return { code: 0, stdout: checks.filter((entry) => entry.status).map((entry) => [entry.name, entry.status, entry.link].join('\t')).join('\n'), stderr: '' }
     }
     for (const [pattern, reply] of Object.entries(extra)) {
       if (line.includes(pattern)) return { code: 0, stdout: '', stderr: '', ...reply }
@@ -78,7 +89,8 @@ test('all green posts ✅ once', async () => {
   assert.deepEqual(kinds(events), ['ci_watch_started', 'ci_passed'])
   assert.equal(replies.length, 1)
   assert.equal(replies[0].thread_ts, '1.0')
-  assert.ok(fake.calls.some((call) => call.line === `gh pr checks 7701 --repo ${REPO} --json name,state,bucket,link,workflow`))
+  assert.ok(fake.calls.some((call) => call.line.startsWith(`gh api repos/${REPO}/commits/sha9/check-runs --paginate`)))
+  assert.ok(!fake.calls.some((call) => call.line.startsWith('gh pr checks')))
 })
 
 test('the first poll waits two minutes for checks to register', async () => {
@@ -191,7 +203,13 @@ test('several PRs are watched side by side', async () => {
   const store = openStore(':memory:', { now: () => new Date(clock) })
   const runId = store.startRun({ automation: 'branch-sync', trigger: 'manual' })
   const replies = { 1: [[check('lint', 'pass')]], 2: [[check('lint', 'fail')]] }
-  const run = async (cmd, args) => ({ code: 0, stdout: JSON.stringify(replies[args[2]][0]), stderr: '' })
+  const run = async (cmd, args) => {
+    const [, number] = /pulls\/(\d+)$/.exec(args[1]) ?? []
+    if (number) return { code: 0, stdout: `head${number}\n`, stderr: '' }
+    const [, headNumber] = /commits\/head(\d+)\/check-runs/.exec(args[1]) ?? []
+    if (headNumber) return { code: 0, stdout: replies[headNumber][0].map(checkRunLine).join('\n'), stderr: '' }
+    return { code: 0, stdout: '', stderr: '' }
+  }
   const notifier = fakeNotifier()
   await watchCi([
     { target: { ...target, prNumber: 1 }, itemId: null, outcome: 'updated' },
@@ -274,4 +292,9 @@ test('two ci-fixes in one checkout run one at a time', async () => {
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('a failing commit status counts as a failed check, like a failing check run', async () => {
+  const { notifier } = await watch([[check('lint', 'pass'), { name: 'ci/legacy', status: 'failure', link: 'https://ci/legacy', bucket: 'fail' }]])
+  assert.match(notifier.posts[0].text, /ci\/legacy/)
 })
