@@ -56,6 +56,10 @@ export function reviewPrsArea({ db, timestamp }) {
       return db.prepare(`SELECT * FROM review_prs WHERE phase IN (${marks}) ORDER BY created_at, pr_number`).all(...phases).map(parsed)
     },
 
+    hasReviewPrs() {
+      return Boolean(db.prepare('SELECT 1 FROM review_prs LIMIT 1').get())
+    },
+
     reviewPrsForTicket(ticketKey) {
       return db.prepare('SELECT * FROM review_prs WHERE ticket_key = ? ORDER BY pr_number').all(ticketKey).map(parsed)
     },

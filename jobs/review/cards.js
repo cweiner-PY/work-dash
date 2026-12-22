@@ -32,16 +32,17 @@ export function roundHeader({ round, prNumber, comments, filtered = {} }) {
 const categoryLabel = (category) => CATEGORIES.find(([name]) => name === category)?.[1] ?? category
 
 const quoted = (body) => body.split('\n').map((line) => `> ${line}`).join('\n')
+const clip = (text, limit) => (text.length > limit ? `${text.slice(0, Math.max(limit - 1, 0))}…` : text)
+
+const PROPOSAL_LIMIT = 1200
+const PRECEDENT_LIMIT = 300
 
 export function commentCard(comment) {
   const where = comment.file ? ` · \`${comment.file}${comment.line ? `:${comment.line}` : ''}\`` : ''
   const head = `*#${comment.n} · ${categoryLabel(comment.category)} · ${comment.reviewer}*${where}`
-  const tail = `*Proposal:* ${comment.proposal ?? ''}\n*Precedent:* ${comment.precedent ?? ''}`
-  const body = comment.body ?? ''
+  const tail = `*Proposal:* ${clip(comment.proposal ?? '', PROPOSAL_LIMIT)}\n*Precedent:* ${clip(comment.precedent ?? '', PRECEDENT_LIMIT)}`
   const room = CARD_LIMIT - head.length - tail.length - 2
-  let quote = quoted(body)
-  if (quote.length > room) quote = `${quoted(body).slice(0, Math.max(room - 1, 0))}…`
-  return `${head}\n${quote}\n${tail}`
+  return `${head}\n${clip(quoted(comment.body ?? ''), room)}\n${tail}`
 }
 
 export function commentButtons(comment) {
@@ -59,12 +60,12 @@ export function commentButtons(comment) {
 const REPLY_PREVIEW = 600
 
 export function repliesMessage({ replies, pulledNote = false, branch, file }) {
-  const lines = [`*Proposed replies* · ${replies.length}`]
-  for (const entry of replies) {
-    const body = entry.body.length > REPLY_PREVIEW ? `${entry.body.slice(0, REPLY_PREVIEW - 1)}…` : entry.body
-    lines.push(`*#${entry.n}*\n${quoted(body)}`)
-  }
-  lines.push(`Drafts are in \`${file}\`. Edit it first to change what gets posted.`)
-  if (pulledNote) lines.push(`Fixes were pushed from work-dash's copy; pull ${branch} in your checkout before working on it.`)
+  const header = `*Proposed replies* · ${replies.length}`
+  const footer = [`Drafts are in \`${file}\`. Edit it first to change what gets posted.`]
+  if (pulledNote) footer.push(`Fixes were pushed from work-dash's copy; pull ${branch} in your checkout before working on it.`)
+  const labels = replies.map((entry) => `*#${entry.n}*\n`)
+  const fixed = header.length + footer.join('\n').length + labels.join('').length + replies.length + footer.length + 1
+  const preview = Math.min(REPLY_PREVIEW, Math.floor((CARD_LIMIT - fixed) / Math.max(replies.length, 1)))
+  const lines = [header, ...replies.map((entry, index) => `${labels[index]}${clip(quoted(entry.body), preview)}`), ...footer]
   return lines.join('\n')
 }

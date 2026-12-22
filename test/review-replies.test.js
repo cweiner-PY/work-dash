@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openStore } from '../store/db.js'
-import { createReplies, parseProposedReplies } from '../jobs/review/replies.js'
+import { createReplies, parseProposedReplies, reviewFileOf } from '../jobs/review/replies.js'
 import { repliesMessage } from '../jobs/review/cards.js'
 
 const REPO = 'PerformYard/PerformYard'
@@ -106,7 +106,7 @@ test('draft resumes the session with each outcome and posts the replies with Pos
     const message = context.posted.at(-1)
     assert.match(textOf(message), /Fixed — it rethrows now\./)
     assert.doesNotMatch(textOf(message), /pull PY-10-export/)
-    assert.deepEqual(optionsOf(message), ['post-replies', 'open-session'])
+    assert.deepEqual(optionsOf(message), ['post-replies', 'done', 'open-session'])
     assert.equal(decisionOf(context.store, message).subject, 'review-replies')
     assert.equal(context.store.reviewPr(REPO, 8392).phase, 'replying')
   } finally {
@@ -129,7 +129,7 @@ test('a draft that fails offers Retry drafting and Open session', async () => {
   try {
     await context.replies.draft(REPO, 8392)
     assert.equal(textOf(context.posted.at(-1)), "Replies weren't drafted: file missing")
-    assert.deepEqual(optionsOf(context.posted.at(-1)), ['redraft', 'open-session'])
+    assert.deepEqual(optionsOf(context.posted.at(-1)), ['redraft', 'done', 'open-session'])
   } finally {
     context.cleanup()
   }
@@ -167,7 +167,7 @@ test('a failed reply is listed with Post again, which posts only that one', asyn
     await context.replies.post(REPO, 8392)
     const message = context.posted.at(-1)
     assert.equal(textOf(message), 'Posted 1 reply. Failed: #4 (gh: Not Found (HTTP 404))')
-    assert.deepEqual(optionsOf(message), ['post-again', 'open-session'])
+    assert.deepEqual(optionsOf(message), ['post-again', 'done', 'open-session'])
     const decision = decisionOf(context.store, message)
     assert.deepEqual(JSON.parse(decision.question).only, [4])
     context.ghCalls.length = 0
@@ -224,6 +224,57 @@ test('settle waits for review from the round’s activity time and offers Ready 
     assert.equal(row.phase, 'waiting-review')
     assert.equal(row.last_handled_at, '2026-12-21T09:00:00Z')
     assert.deepEqual(context.offered, [[REPO, 8392]])
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('reviewFileOf matches the whole PR number', () => {
+  const root = mkdtempSync(join(tmpdir(), 'review-file-'))
+  try {
+    writeFileSync(join(root, 'code-review.md'), '# Code Review — PY PR #123\n')
+    writeFileSync(join(root, 'code-review-pr2.md'), '# Code Review — PY PR #12\n')
+    assert.equal(reviewFileOf(root, 12), join(root, 'code-review-pr2.md'))
+    assert.equal(reviewFileOf(root, 123), join(root, 'code-review.md'))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a reply from an earlier round with the same number is not posted to this round’s comment', async () => {
+  const stale = drafted.replace('### Reply to #6', '### Reply to #4 — 99\nAn old reply.\n\n---\n\n### Reply to #6')
+  const context = setup({ file: stale })
+  try {
+    await context.replies.post(REPO, 8392)
+    const posts = context.ghCalls.filter((args) => args.includes('POST'))
+    assert.ok(posts.some((args) => args.includes('body=Fixed — it rethrows now.')))
+    assert.ok(!posts.some((args) => args.includes('body=An old reply.')))
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('posting again never re-posts a reply that already went out', async () => {
+  const context = setup({ failIds: [41] })
+  try {
+    await context.replies.post(REPO, 8392)
+    assert.equal(context.store.reviewPr(REPO, 8392).outcomes[5].posted, true)
+    context.ghCalls.length = 0
+    await context.replies.post(REPO, 8392)
+    const posts = context.ghCalls.filter((args) => args.includes('POST'))
+    assert.deepEqual(posts.map((args) => args[1]), [`repos/${REPO}/pulls/8392/comments/41/replies`])
+  } finally {
+    context.cleanup()
+  }
+})
+
+test('drafting without a docs folder fails with Retry drafting and never starts the session', async () => {
+  const context = setup()
+  try {
+    context.store.updateReviewPr(REPO, 8392, { docsDir: null })
+    await context.replies.draft(REPO, 8392)
+    assert.equal(context.spawned.length, 0)
+    assert.equal(textOf(context.posted.at(-1)), "Replies weren't drafted: no docs folder for #8392")
   } finally {
     context.cleanup()
   }

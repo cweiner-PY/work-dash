@@ -33,6 +33,7 @@ test('review-watch runs every 15 minutes on weekdays and is a job', () => {
 
 test('the watch run records a review-watch run, enqueues only due PRs with their title, and offers Ready to Test for settled ones', async () => {
   const store = memoryStore()
+  store.upsertReviewPr({ repo: REPO, prNumber: 1, ticketKey: 'PY-1', issueKey: 'PY-1', branch: 'PY-1-old', phase: 'waiting-review' })
   store.upsertReviewPr({ repo: REPO, prNumber: 8394, ticketKey: 'PY-12', issueKey: 'PY-12', branch: 'PY-12-done', phase: 'waiting-review' })
   store.updateReviewPr(REPO, 8394, { lastHandledAt: '2026-12-21T08:00:00Z' })
   const enqueued = []
@@ -42,7 +43,7 @@ test('the watch run records a review-watch run, enqueues only due PRs with their
     resolver: { enqueue: (due) => enqueued.push(due) },
     ready: { offerIfReady: async (repo, prNumber, pr) => offered.push([repo, prNumber, pr.headSha]) },
   }, { run: async () => ({ code: 0, stdout: '', stderr: '' }) })
-  assert.deepEqual(enqueued, [{ repo: REPO, prNumber: 8392, ticketKey: 'PY-10', issueKey: 'PY-10', branch: 'PY-10-export', activityAt: '2026-12-21T09:00:00Z', title: 'Export' }])
+  assert.deepEqual(enqueued, [{ repo: REPO, prNumber: 8392, ticketKey: 'PY-10', issueKey: 'PY-10', branch: 'PY-10-export', activityAt: '2026-12-21T09:00:00.000Z', title: 'Export' }])
   assert.deepEqual(offered, [[REPO, 8394, 'sha2']])
   const run = store.lastRun('review-watch')
   assert.equal(run.status, 'ok')
@@ -52,6 +53,7 @@ test('the watch run records a review-watch run, enqueues only due PRs with their
 
 test('a dry watch run records what is due and changes nothing', async () => {
   const store = memoryStore()
+  store.upsertReviewPr({ repo: REPO, prNumber: 1, ticketKey: 'PY-1', issueKey: 'PY-1', branch: 'PY-1-old', phase: 'waiting-review' })
   const enqueued = []
   await runReviewWatch({
     config: {}, store, getBoard: async () => board, trigger: 'manual', busyBranches: () => new Set(), dry: true,
@@ -128,7 +130,7 @@ test('recovery offers Retry drafting for interrupted replies, but leaves replies
   assert.equal(count, 1)
   assert.equal(posted.length, 1)
   assert.equal(textOf(posted[0]), 'work-dash restarted while drafting replies for #8392. Retry drafting starts it again.')
-  assert.deepEqual(optionsOf(posted[0]), ['redraft', 'open-session'])
+  assert.deepEqual(optionsOf(posted[0]), ['redraft', 'done', 'open-session'])
   assert.equal(store.reviewPr(REPO, 8392).phase, 'replying')
 })
 
@@ -145,4 +147,21 @@ test('recovery re-offers a fix that a restart dropped', async () => {
   assert.deepEqual(optionsOf(posted[0]), ['fix:4', 'skip:4', 'open-session'])
   assert.ok(store.decision(dropped).done_at)
   assert.equal(posted[0].threadTs, '5.5')
+})
+
+test('the first watch run seeds every PR as handled up to now and starts no rounds', async () => {
+  const store = memoryStore()
+  const enqueued = []
+  const offered = []
+  await runReviewWatch({
+    config: { githubLogin: 'coltw' }, store, getBoard: async () => board, trigger: 'schedule', busyBranches: () => new Set(),
+    resolver: { enqueue: (due) => enqueued.push(due) },
+    ready: { offerIfReady: async (repo, prNumber) => offered.push(prNumber) },
+  }, { run: async () => ({ code: 0, stdout: '', stderr: '' }) })
+  assert.deepEqual(enqueued, [])
+  const row = store.reviewPr(REPO, 8392)
+  assert.equal(row.phase, 'waiting-review')
+  assert.equal(row.last_handled_at, '2026-12-21T09:00:00.000Z')
+  assert.equal(row.ready_offered, 'sha1')
+  assert.equal(store.lastRun('review-watch').summary.seeded, 2)
 })

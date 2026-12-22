@@ -55,6 +55,8 @@ export function createResolver({ config, store, notifier }, io = {}) {
       const nextRound = row.round + 1
       const prompt = `/resolve-code-review --unattended --pr ${prNumber}${docsDir ? ` --docs ${docsDir}` : ''}`
       const outcome = await withCheckoutLock(checkout, async () => {
+        const status = await git(checkout, ['status', '--porcelain'])
+        if (status.stdout.trim()) throw new Error(`${checkout} has uncommitted changes, so it wasn't switched to ${branch}`)
         await git(checkout, ['fetch', 'origin', branch], { timeout: FETCH_TIMEOUT })
         await git(checkout, ['switch', branch])
         await git(checkout, ['merge', '--ff-only', `origin/${branch}`])
@@ -69,6 +71,14 @@ export function createResolver({ config, store, notifier }, io = {}) {
       const round = result.round ?? nextRound
       const comments = result.comments ?? []
       store.updateReviewPr(repo, prNumber, { sessionId, docsDir: result.docsDir ?? docsDir, round })
+      if (comments.length === 0 && due.retried && round > row.round) {
+        store.updateReviewPr(repo, prNumber, { phase: 'failed', error: 'round written without cards' })
+        await reply(await thread(due, []), due, `Round ${round} on #${prNumber} is in code-review.md but came back with no comments, likely written by an earlier run that didn't finish. Open session to work through it, or Done to close the round.`, {
+          subject: 'review-failed', question: JSON.stringify({ repo, prNumber }), options: ['open-session', 'done'],
+          buttons: [{ label: 'Open session', option: 'open-session', primary: true }, { label: 'Done', option: 'done' }],
+        })
+        return
+      }
       if (comments.length === 0) {
         store.updateReviewPr(repo, prNumber, { phase: 'waiting-review', lastHandledAt: due.activityAt ?? row.activity_at })
         return
@@ -119,7 +129,7 @@ export function createResolver({ config, store, notifier }, io = {}) {
   function retry(repo, prNumber) {
     const row = store.reviewPr(repo, prNumber)
     if (!row) return false
-    enqueue({ repo, prNumber, ticketKey: row.ticket_key, issueKey: row.issue_key, branch: row.branch, activityAt: row.activity_at })
+    enqueue({ repo, prNumber, ticketKey: row.ticket_key, issueKey: row.issue_key, branch: row.branch, activityAt: row.activity_at, retried: true })
     return true
   }
 

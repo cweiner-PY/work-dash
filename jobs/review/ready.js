@@ -1,3 +1,4 @@
+import { myPrOfBranch } from '../../actions/slot.js'
 import { authHeader } from '../../collect/jira.js'
 import { transitionTo } from '../plan/jira-write.js'
 import { threadReply } from '../shared/thread.js'
@@ -5,6 +6,7 @@ import { threadReply } from '../shared/thread.js'
 export const LATER_STATUSES = ['ready to test', 'in testing', 'done']
 
 const TARGET = ['Ready To Test']
+const TICKET_KEY = /^[A-Z][A-Z0-9]*-\d+/
 const isLater = (status) => LATER_STATUSES.includes((status ?? '').toLowerCase())
 
 export async function readIssue(config, key, { fetch = globalThis.fetch } = {}) {
@@ -20,7 +22,7 @@ export async function readIssue(config, key, { fetch = globalThis.fetch } = {}) 
   }
 }
 
-export function createReady({ config, store, notifier, prState = null }, io = {}) {
+export function createReady({ config, store, notifier, prState = null, getBoard = null }, io = {}) {
   const { fetch = globalThis.fetch } = io
 
   async function say(row, text, { question = '', buttons = [] } = {}) {
@@ -31,15 +33,24 @@ export function createReady({ config, store, notifier, prState = null }, io = {}
     if (decisionId && posted?.ts) store.setDecisionMessage(decisionId, { channel: posted.channel, ts: posted.ts })
   }
 
-  function codeSubtasks(parentKey) {
+  async function codeSubtasks(parentKey) {
     const keys = new Set(store.reviewPrsForTicket(parentKey).map((row) => row.issue_key))
     for (const pr of store.ticketPrs(parentKey)) if (pr.subtask_key) keys.add(pr.subtask_key)
+    const board = getBoard ? await getBoard() : null
+    for (const item of board?.items ?? []) {
+      if (item.key !== parentKey) continue
+      for (const branch of item.branches ?? []) {
+        const pr = myPrOfBranch(branch)
+        const key = (pr?.headRefName ?? branch.name ?? '').match(TICKET_KEY)?.[0]
+        if (pr && key) keys.add(key)
+      }
+    }
     return keys
   }
 
   async function isLastCodeSubtask(row) {
     const parent = await readIssue(config, row.ticket_key, { fetch })
-    const code = codeSubtasks(row.ticket_key)
+    const code = await codeSubtasks(row.ticket_key)
     return parent.subtasks
       .filter((subtask) => subtask.key !== row.issue_key && code.has(subtask.key))
       .every((subtask) => isLater(subtask.status))
@@ -61,6 +72,7 @@ export function createReady({ config, store, notifier, prState = null }, io = {}
     if (!row || row.phase !== 'waiting-review') return
     const state = pr ?? (await prState?.(repo, prNumber))
     if (!state || state.reviewDecision !== 'APPROVED' || (state.openThreads ?? 0) > 0) return
+    if (state.lastReviewAt && !(Date.parse(state.lastReviewAt) <= Date.parse(row.last_handled_at ?? ''))) return
     if (row.ready_offered && row.ready_offered === state.headSha) return
     const text = await label(row)
     await say(row, `#${prNumber} is approved with nothing open.`, {
@@ -74,20 +86,22 @@ export function createReady({ config, store, notifier, prState = null }, io = {}
 
   async function move(repo, prNumber) {
     const row = store.reviewPr(repo, prNumber)
+    const moved = []
+    let note = ''
     try {
       const first = await transitionTo(config, row.issue_key, TARGET, { fetch })
       if (!first.ok) return say(row, unavailable(row.issue_key, first))
-      const moved = [row.issue_key]
-      let note = ''
+      moved.push(row.issue_key)
       if (row.issue_key !== row.ticket_key && (await isLastCodeSubtask(row))) {
         const parent = await transitionTo(config, row.ticket_key, TARGET, { fetch })
         if (parent.ok) moved.push(row.ticket_key)
         else note = ` ${unavailable(row.ticket_key, parent)}`
       }
-      await say(row, `Moved ${moved.join(' and ')} to Ready to Test.${note}`)
     } catch (error) {
-      await say(row, `Couldn't move ${row.issue_key}: ${error.message}`)
+      if (moved.length === 0) return say(row, `Couldn't move ${row.issue_key}: ${error.message}`)
+      note = ` Couldn't check ${row.ticket_key}: ${error.message}`
     }
+    await say(row, `Moved ${moved.join(' and ')} to Ready to Test.${note}`)
   }
 
   return { offerIfReady, move }

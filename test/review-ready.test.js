@@ -4,12 +4,12 @@ import { openStore } from '../store/db.js'
 import { createReady, LATER_STATUSES } from '../jobs/review/ready.js'
 
 const REPO = 'PerformYard/PerformYard'
-const approved = { reviewDecision: 'APPROVED', openThreads: 0, headSha: 'sha1' }
+const approved = { reviewDecision: 'APPROVED', openThreads: 0, headSha: 'sha1', lastReviewAt: '2026-12-21T09:00:00.000Z' }
 
-function setup({ issueKey = 'PY-12', branch = 'PY-12-export', statuses = {}, subtasks = [], transitions = {}, phase = 'waiting-review' } = {}) {
+function setup({ issueKey = 'PY-12', branch = 'PY-12-export', statuses = {}, subtasks = [], transitions = {}, phase = 'waiting-review', board = { items: [] }, failRead = [] } = {}) {
   const store = openStore(':memory:', { now: () => new Date('2026-12-21T14:00:00Z') })
   store.upsertReviewPr({ repo: REPO, prNumber: 8392, ticketKey: 'PY-10', issueKey, branch, phase, activityAt: '2026-12-21T09:00:00Z' })
-  store.updateReviewPr(REPO, 8392, { slackChannel: 'D1', slackTs: '5.5' })
+  store.updateReviewPr(REPO, 8392, { slackChannel: 'D1', slackTs: '5.5', lastHandledAt: '2026-12-21T09:00:00Z' })
   const posted = []
   const moved = []
   const issues = { 'PY-10': { status: 'In Review', subtasks }, ...statuses }
@@ -24,6 +24,7 @@ function setup({ issueKey = 'PY-12', branch = 'PY-12-export', statuses = {}, sub
       for (const parent of Object.values(issues)) for (const subtask of parent.subtasks ?? []) if (subtask.key === key) subtask.status = 'Ready To Test'
       return { ok: true, status: 204, json: async () => null, text: async () => '' }
     }
+    if (!path.endsWith('/transitions') && failRead.includes(key)) return { ok: false, status: 500, json: async () => ({}), text: async () => '' }
     if (path.endsWith('/transitions')) return respond({ transitions: transitions[key] ?? [{ id: '31', name: 'Ready To Test', to: { name: 'Ready To Test' } }] })
     const issue = issues[key] ?? { status: 'In Review', subtasks: [] }
     return respond({ key, fields: { status: { name: issue.status }, parent: issue.parent ? { key: issue.parent } : undefined, subtasks: (issue.subtasks ?? []).map((subtask) => ({ key: subtask.key, fields: { status: { name: subtask.status } } })) } })
@@ -33,6 +34,7 @@ function setup({ issueKey = 'PY-12', branch = 'PY-12-export', statuses = {}, sub
       config: { jiraSite: 'https://j.test', jiraEmail: 'me@test', jiraToken: 'token' },
       store,
       notifier: { post: async (message) => { posted.push(message); return { channel: 'D1', ts: `7.${posted.length}` } } },
+      getBoard: async () => board,
     },
     { fetch },
   )
@@ -113,6 +115,7 @@ test('when the parent cannot move, the subtask still moves and the reply names w
 test('without a PR passed in, the offer reads it from prState', async () => {
   const store = openStore(':memory:', { now: () => new Date('2026-12-21T14:00:00Z') })
   store.upsertReviewPr({ repo: REPO, prNumber: 8392, ticketKey: 'PY-10', issueKey: 'PY-10', branch: 'PY-10-export', phase: 'waiting-review' })
+  store.updateReviewPr(REPO, 8392, { lastHandledAt: '2026-12-21T09:00:00Z' })
   const posted = []
   const ready = createReady({
     config: { jiraSite: 'https://j.test' }, store,
@@ -121,4 +124,26 @@ test('without a PR passed in, the offer reads it from prState', async () => {
   }, { fetch: async () => ({ ok: true, status: 200, json: async () => ({ fields: { status: { name: 'In Review' }, subtasks: [] } }), text: async () => '' }) })
   await ready.offerIfReady(REPO, 8392)
   assert.equal(posted.length, 1)
+})
+
+test('a subtask with an open PR on the board counts as code even before its first review', async () => {
+  const board = { items: [{ key: 'PY-10', repo: REPO, branches: [{ name: 'PY-13-more', repo: REPO, pr: { number: 8400, headRefName: 'PY-13-more' } }, { name: 'PY-14-theirs', repo: REPO, pr: { number: 8401, headRefName: 'PY-14-theirs', isMine: false } }] }] }
+  const { ready, posted } = setup({ board, subtasks: [{ key: 'PY-12', status: 'In Review' }, { key: 'PY-13', status: 'In Progress' }, { key: 'PY-14', status: 'In Progress' }] })
+  await ready.offerIfReady(REPO, 8392, approved)
+  assert.equal(labelOf(posted[0]), 'Move PY-12 to Ready to Test')
+})
+
+test('an approved PR with review activity newer than the last round is not offered yet', async () => {
+  const { ready, posted } = setup({ issueKey: 'PY-10', branch: 'PY-10-export' })
+  await ready.offerIfReady(REPO, 8392, { ...approved, lastReviewAt: '2026-12-21T11:00:00Z' })
+  assert.equal(posted.length, 0)
+  await ready.offerIfReady(REPO, 8392, approved)
+  assert.equal(posted.length, 1)
+})
+
+test('if the parent cannot be read after the subtask moved, the reply says the subtask moved', async () => {
+  const { ready, posted, moved } = setup({ subtasks: [{ key: 'PY-12', status: 'In Review' }], failRead: ['PY-10'] })
+  await ready.move(REPO, 8392)
+  assert.deepEqual(moved.map(([key]) => key), ['PY-12'])
+  assert.equal(textOf(posted.at(-1)), "Moved PY-12 to Ready to Test. Couldn't check PY-10: Jira 500 reading PY-10")
 })

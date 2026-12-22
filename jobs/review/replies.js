@@ -33,7 +33,8 @@ export function reviewFileOf(docsDir, prNumber) {
   const fallback = join(docsDir, 'code-review.md')
   if (!existsSync(docsDir)) return fallback
   const candidates = readdirSync(docsDir).filter((name) => /^code-review(-pr\d+)?\.md$/.test(name)).sort()
-  const matching = candidates.find((name) => readFileSync(join(docsDir, name), 'utf8').split('\n')[0].includes(`PR #${prNumber}`))
+  const header = new RegExp(`PR #${prNumber}\\b`)
+  const matching = candidates.find((name) => header.test(readFileSync(join(docsDir, name), 'utf8').split('\n')[0]))
   return matching ? join(docsDir, matching) : fallback
 }
 
@@ -57,6 +58,12 @@ export function createReplies({ config, store, notifier, ready }, io = {}) {
 
   const prQuestion = (repo, prNumber, extra = {}) => JSON.stringify({ repo, prNumber, ...extra })
   const openSession = { label: 'Open session', option: 'open-session' }
+  const done = { label: 'Done, don’t post', option: 'done' }
+
+  function markPosted(repo, prNumber, number) {
+    const outcomes = store.reviewPr(repo, prNumber).outcomes ?? {}
+    store.updateReviewPr(repo, prNumber, { outcomes: { ...outcomes, [number]: { ...outcomes[number], posted: true } } })
+  }
 
   function isJobPr(row) {
     return store.ticketPrs(row.ticket_key).some((pr) => pr.branch === row.branch)
@@ -66,6 +73,12 @@ export function createReplies({ config, store, notifier, ready }, io = {}) {
     const row = store.reviewPr(repo, prNumber)
     store.updateReviewPr(repo, prNumber, { phase: 'replying' })
     const outcomes = row.outcomes ?? {}
+    if (!row.docs_dir) {
+      await say(row, `Replies weren't drafted: no docs folder for #${prNumber}`, {
+        subject: 'review-replies', question: prQuestion(repo, prNumber), buttons: [{ label: 'Retry drafting', option: 'redraft', primary: true }, done, openSession],
+      })
+      return
+    }
     const prompt = ['/resolve-code-review --unattended --replies', ...(row.comments ?? []).map((comment) => outcomeLine(comment.n, outcomes[comment.n]))].join('\n')
     let error = null
     let result = null
@@ -81,14 +94,14 @@ export function createReplies({ config, store, notifier, ready }, io = {}) {
     }
     if (error) {
       await say(row, `Replies weren't drafted: ${error}`, {
-        subject: 'review-replies', question: prQuestion(repo, prNumber), buttons: [{ label: 'Retry drafting', option: 'redraft', primary: true }, openSession],
+        subject: 'review-replies', question: prQuestion(repo, prNumber), buttons: [{ label: 'Retry drafting', option: 'redraft', primary: true }, done, openSession],
       })
       return
     }
     const pulledNote = !isJobPr(row) && Object.values(outcomes).some((outcome) => outcome.kind === 'fixed')
     const text = repliesMessage({ replies: result.replies ?? [], pulledNote, branch: row.branch, file: reviewFileOf(row.docs_dir, prNumber) })
     await say(row, text, {
-      subject: 'review-replies', question: prQuestion(repo, prNumber), buttons: [{ label: 'Post replies', option: 'post-replies', primary: true }, openSession],
+      subject: 'review-replies', question: prQuestion(repo, prNumber), buttons: [{ label: 'Post replies', option: 'post-replies', primary: true }, done, openSession],
     })
   }
 
@@ -99,27 +112,30 @@ export function createReplies({ config, store, notifier, ready }, io = {}) {
       parsed = parseProposedReplies(readFileSync(reviewFileOf(row.docs_dir, prNumber), 'utf8'))
     } catch (error) {
       await say(row, `Couldn't read the replies: ${error.message}`, {
-        subject: 'review-replies', question: prQuestion(repo, prNumber), buttons: [{ label: 'Post replies', option: 'post-replies', primary: true }, openSession],
+        subject: 'review-replies', question: prQuestion(repo, prNumber), buttons: [{ label: 'Post replies', option: 'post-replies', primary: true }, done, openSession],
       })
       return
     }
     const comments = new Map((row.comments ?? []).map((comment) => [comment.n, comment]))
-    const latest = new Map(parsed.map((entry) => [entry.n, entry]))
-    const toPost = [...latest.values()].filter((entry) => !entry.skip && entry.body && comments.has(entry.n) && (!only || only.includes(entry.n)))
+    const outcomes = row.outcomes ?? {}
+    const current = new Map(parsed.filter((entry) => comments.get(entry.n)?.id === entry.id).map((entry) => [entry.n, entry]))
+    const toPost = [...current.values()].filter((entry) => !entry.skip && entry.body && !outcomes[entry.n]?.posted && (!only || only.includes(entry.n)))
     const failed = []
     let count = 0
     for (const entry of toPost) {
       const comment = comments.get(entry.n)
       const endpoint = comment.kind === 'inline' ? `repos/${repo}/pulls/${prNumber}/comments/${comment.id}/replies` : `repos/${repo}/issues/${prNumber}/comments`
       const result = await run('gh', ['api', endpoint, '-X', 'POST', '-f', `body=${entry.body}`])
-      if (result.code === 0) count += 1
-      else failed.push({ n: entry.n, error: firstLine(result) })
+      if (result.code === 0) {
+        count += 1
+        markPosted(repo, prNumber, entry.n)
+      } else failed.push({ n: entry.n, error: firstLine(result) })
     }
     if (failed.length) {
       const list = failed.map((failure) => `#${failure.n} (${failure.error})`).join(', ')
       await say(row, `Posted ${counted(count)}. Failed: ${list}`, {
         subject: 'review-replies', question: prQuestion(repo, prNumber, { only: failed.map((failure) => failure.n) }),
-        buttons: [{ label: 'Post again', option: 'post-again', primary: true }, openSession],
+        buttons: [{ label: 'Post again', option: 'post-again', primary: true }, done, openSession],
       })
       return
     }

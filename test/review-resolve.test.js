@@ -12,7 +12,7 @@ const comments = [
 const okResult = { ok: true, docsDir: '/docs/PY/PY-10:Export', round: 2, comments, filtered: { outdated: 0, replied: 0, bots: 0 } }
 const due = (overrides = {}) => ({ repo: REPO, prNumber: 8392, ticketKey: 'PY-10', issueKey: 'PY-10', branch: 'PY-10-export', activityAt: '2026-12-21T09:00:00Z', ...overrides })
 
-function setup({ result = okResult, outcome = null, failOn = null, maxRuns = undefined, jobTicket = true, gate = null } = {}) {
+function setup({ result = okResult, outcome = null, failOn = null, maxRuns = undefined, jobTicket = true, gate = null, dirty = false } = {}) {
   const store = openStore(':memory:', { now: () => new Date('2026-12-21T14:00:00Z') })
   if (jobTicket) {
     store.addTicket({ key: 'PY-10', repo: REPO, title: 'Export', phase: 'shipped' })
@@ -32,6 +32,7 @@ function setup({ result = okResult, outcome = null, failOn = null, maxRuns = und
         gitCalls.push(args)
         if (args.includes('--git-dir')) return { code: 1, stdout: '', stderr: 'not a repo' }
         if (failOn && args.includes(failOn)) return { code: 1, stdout: '', stderr: 'Not possible to fast-forward' }
+        if (args.includes('--porcelain')) return { code: 0, stdout: dirty ? ' M src/save.ts\n' : '', stderr: '' }
         return { code: 0, stdout: '', stderr: '' }
       },
       spawnSkill: async (options) => {
@@ -81,6 +82,7 @@ test('a job 3 ticket uses its own checkout and brings the branch up to date ther
   assert.equal(spawned[0].cwd, '/auto/tickets/PY-10')
   assert.ok(!gitCalls.some((args) => args.includes('worktree')))
   assert.deepEqual(gitCalls.map((args) => args.slice(2)), [
+    ['status', '--porcelain'],
     ['fetch', 'origin', 'PY-10-export'],
     ['switch', 'PY-10-export'],
     ['merge', '--ff-only', 'origin/PY-10-export'],
@@ -175,4 +177,28 @@ test('with maxRuns 1 a second PR waits until the first finishes', async () => {
   await resolver.idle()
   assert.equal(spawned.length, 2)
   assert.equal(store.reviewPr(REPO, 8393).phase, 'deciding')
+})
+
+test('a checkout with uncommitted changes is left alone and the run fails with Retry', async () => {
+  const { store, resolver, posted, gitCalls, spawned } = setup({ dirty: true })
+  resolver.enqueue(due())
+  await resolver.idle()
+  assert.equal(spawned.length, 0)
+  assert.ok(!gitCalls.some((args) => args.includes('switch')))
+  assert.equal(store.reviewPr(REPO, 8392).phase, 'failed')
+  assert.match(textOf(posted.at(-1)), /\/auto\/tickets\/PY-10 has uncommitted changes/)
+})
+
+test('a round the skill already wrote but returned without comments is reported, not dropped', async () => {
+  const { store, resolver, posted } = setup({ result: { ok: true, docsDir: '/docs/PY/PY-10:Export', round: 3, comments: [], filtered: {} } })
+  store.upsertReviewPr({ ...due(), phase: 'failed' })
+  store.updateReviewPr(REPO, 8392, { round: 2 })
+  resolver.retry(REPO, 8392)
+  await resolver.idle()
+  const row = store.reviewPr(REPO, 8392)
+  assert.equal(row.phase, 'failed')
+  assert.equal(row.round, 3)
+  assert.equal(textOf(posted.at(-1)), "Round 3 on #8392 is in code-review.md but came back with no comments, likely written by an earlier run that didn't finish. Open session to work through it, or Done to close the round.")
+  assert.deepEqual(optionsOf(posted.at(-1)), ['open-session', 'done'])
+  assert.equal(store.decision(decisionIdOf(posted.at(-1))).subject, 'review-failed')
 })

@@ -128,6 +128,7 @@ export function createReviewActions({ config, store, notifier, resolver, replies
     else if (option === 'redraft') await replies.draft(repo, prNumber)
     else if (option === 'ready-to-test') await ready.move(repo, prNumber)
     else if (option === 'rerequest') await replies.rerequest(repo, prNumber, { reviewers: subject.reviewers })
+    else if (option === 'done') await replies.settle(repo, prNumber)
     else if (option === 'not-now') {
       if (decision.subject === 'review-rerequest') await replies.settle(repo, prNumber)
     } else return { ephemeral: 'That button isn’t available here.' }

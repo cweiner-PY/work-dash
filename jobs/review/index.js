@@ -35,10 +35,15 @@ export async function runReviewWatch({ config, store, getBoard, resolver, ready,
   const runId = store.startRun({ automation: 'review-watch', trigger })
   try {
     const board = await getBoard()
-    const { due, skipped } = await findDue(board, {
-      store, busyBranches: busyBranches(), latestIssueCommentAt: (repo, prNumber) => latestIssueCommentAt(repo, prNumber, { run, myLogin: config.githubLogin }),
+    const { due, skipped, seeded } = await findDue(board, {
+      store, busyBranches: busyBranches(), seed: !store.hasReviewPrs(),
+      latestIssueCommentAt: (repo, prNumber) => latestIssueCommentAt(repo, prNumber, { run, myLogin: config.githubLogin }),
     })
     if (!dry) {
+      for (const entry of seeded) {
+        store.upsertReviewPr({ ...entry, phase: 'waiting-review' })
+        store.updateReviewPr(entry.repo, entry.prNumber, { lastHandledAt: entry.activityAt, readyOffered: prOnBoard(board, entry.repo, entry.prNumber)?.headSha ?? null })
+      }
       for (const entry of due) {
         const title = titleOnBoard(board, entry.ticketKey)
         resolver.enqueue(title ? { ...entry, title } : entry)
@@ -48,7 +53,7 @@ export async function runReviewWatch({ config, store, getBoard, resolver, ready,
         if (pr) await ready.offerIfReady(row.repo, row.pr_number, pr)
       }
     }
-    store.finishRun(runId, { status: 'ok', summary: { due: due.map(({ repo, prNumber }) => ({ repo, prNumber })), skipped } })
+    store.finishRun(runId, { status: 'ok', summary: { due: due.map(({ repo, prNumber }) => ({ repo, prNumber })), skipped, seeded: seeded.length } })
   } catch (error) {
     store.finishRun(runId, { status: 'failed', error: error.message })
   }
@@ -88,7 +93,7 @@ export async function recoverReviews({ store, notifier }) {
     if (waitingOnClick(store, row)) continue
     await offer(store, notifier, row, `work-dash restarted while drafting replies for #${row.pr_number}. Retry drafting starts it again.`, {
       subject: 'review-replies', question: JSON.stringify({ repo: row.repo, prNumber: row.pr_number }),
-      buttons: [{ label: 'Retry drafting', option: 'redraft', primary: true }, openSession],
+      buttons: [{ label: 'Retry drafting', option: 'redraft', primary: true }, { label: 'Done, don’t post', option: 'done' }, openSession],
     })
     recovered += 1
   }

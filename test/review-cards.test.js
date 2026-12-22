@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { commentButtons, commentCard, roundHeader } from '../jobs/review/cards.js'
+import { commentButtons, commentCard, repliesMessage, roundHeader } from '../jobs/review/cards.js'
 
 const issue = { n: 1, id: 11, kind: 'inline', category: 'issue', reviewer: 'pbernius-py', file: 'src/save.ts', line: 12, body: 'This drops the error.', issue: 'Errors are swallowed.', proposal: 'Rethrow after logging.', precedent: 'src/load.ts:30', recommend: 'fix' }
 const question = { ...issue, n: 2, id: 12, category: 'question', file: 'file.js', line: 40, body: 'Why this?', recommend: 'answer' }
@@ -42,4 +42,18 @@ test('commentButtons gives Reply, Skip and Open session for a question', () => {
   assert.deepEqual(options, ['reply:2', 'skip:2', 'open-session'])
   assert.deepEqual(buttons.map((button) => button.label), ['Reply', 'Skip', 'Open session'])
   assert.equal(buttons[0].primary, true)
+})
+
+test('commentCard stays under the limit even when the proposal and precedent are huge', () => {
+  const text = commentCard({ ...issue, proposal: 'p'.repeat(4000), precedent: 'q'.repeat(2000) })
+  assert.ok(text.length <= 2900)
+  assert.ok(text.startsWith('*#1 · Issue · pbernius-py*'))
+})
+
+test('repliesMessage shrinks the previews so ten long replies still fit', () => {
+  const replies = Array.from({ length: 10 }, (slot, index) => ({ n: index + 1, body: 'r'.repeat(900) }))
+  const text = repliesMessage({ replies, pulledNote: true, branch: 'PY-20-typo', file: '/docs/PY/PY-20:Typo/code-review.md' })
+  assert.ok(text.length <= 2900)
+  assert.ok(text.includes('*#10*'))
+  assert.ok(text.endsWith('pull PY-20-typo in your checkout before working on it.'))
 })

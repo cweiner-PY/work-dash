@@ -4,11 +4,17 @@ export const HELD_PHASES = ['queued', 'resolving', 'deciding', 'replying', 'fail
 
 const TICKET_KEY = /^[A-Z][A-Z0-9]*-\d+/
 
-const later = (left, right) => (left && right ? (left > right ? left : right) : (left ?? right))
+function latest(...times) {
+  const parsed = times.map((time) => Date.parse(time ?? '')).filter(Number.isFinite)
+  return parsed.length ? new Date(Math.max(...parsed)).toISOString() : null
+}
 
-export async function findDue(board, { store, busyBranches, latestIssueCommentAt }) {
+const isAfter = (time, since) => Date.parse(time) > (Date.parse(since ?? '') || 0)
+
+export async function findDue(board, { store, busyBranches, latestIssueCommentAt, seed = false }) {
   const due = []
   const skipped = []
+  const seeded = []
   const seen = new Set()
   for (const item of board.items ?? []) {
     for (const branch of item.branches ?? []) {
@@ -27,11 +33,11 @@ export async function findDue(board, { store, busyBranches, latestIssueCommentAt
       const row = store.reviewPr(repo, pr.number)
       if (row?.phase === 'failed') { skip('failed, waiting for Retry'); continue }
       if (HELD_PHASES.includes(row?.phase)) { skip('round open'); continue }
-      const activityAt = later(pr.lastReviewAt ?? null, await latestIssueCommentAt(repo, pr.number))
-      if (activityAt && activityAt > (row?.last_handled_at ?? '')) {
-        due.push({ repo, prNumber: pr.number, ticketKey: item.key, issueKey, branch: name, activityAt })
-      }
+      const activityAt = latest(pr.lastReviewAt, await latestIssueCommentAt(repo, pr.number))
+      const entry = { repo, prNumber: pr.number, ticketKey: item.key, issueKey, branch: name, activityAt }
+      if (seed && !row) seeded.push(entry)
+      else if (activityAt && isAfter(activityAt, row?.last_handled_at)) due.push(entry)
     }
   }
-  return { due, skipped }
+  return { due, skipped, seeded }
 }

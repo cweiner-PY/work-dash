@@ -177,3 +177,10 @@ test('Move to Ready to Test moves the PR’s issue', async () => {
   await actions.handle(click(prDecision(store, 'ready-to-test', ['ready-to-test', 'not-now']), 'ready-to-test'))
   assert.deepEqual(calls, [['move', REPO, 8392]])
 })
+
+test('Done closes a stuck replies step or a lost round by settling the PR', async () => {
+  const { store, actions, calls } = setup()
+  await actions.handle(click(prDecision(store, 'review-replies', ['post-again', 'done', 'open-session'], { only: [4] }), 'done'))
+  await actions.handle(click(prDecision(store, 'review-failed', ['open-session', 'done']), 'done'))
+  assert.deepEqual(calls, [['settle', REPO, 8392], ['settle', REPO, 8392]])
+})

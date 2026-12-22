@@ -26,7 +26,7 @@ test('HELD_PHASES lists the phases that hold a PR mid-round', () => {
 test('a PR with a new review is due with its activity time', async () => {
   const board = { items: [item('PY-10', [pr(8392, 'PY-10-fix', { lastReviewAt: '2026-12-21T09:00:00Z' })])] }
   const { due, skipped } = await findDue(board, { store: memoryStore(), busyBranches: new Set(), latestIssueCommentAt: noComments })
-  assert.deepEqual(due, [{ repo: REPO, prNumber: 8392, ticketKey: 'PY-10', issueKey: 'PY-10', branch: 'PY-10-fix', activityAt: '2026-12-21T09:00:00Z' }])
+  assert.deepEqual(due, [{ repo: REPO, prNumber: 8392, ticketKey: 'PY-10', issueKey: 'PY-10', branch: 'PY-10-fix', activityAt: '2026-12-21T09:00:00.000Z' }])
   assert.deepEqual(skipped, [])
 })
 
@@ -48,7 +48,7 @@ test('a lone issue comment newer than the last handled time makes the PR due', a
   const latestIssueCommentAt = async () => '2026-12-21T11:00:00Z'
   const { due } = await findDue(board, { store, busyBranches: new Set(), latestIssueCommentAt })
   assert.equal(due.length, 1)
-  assert.equal(due[0].activityAt, '2026-12-21T11:00:00Z')
+  assert.equal(due[0].activityAt, '2026-12-21T11:00:00.000Z')
 })
 
 test('a PR mid-round is skipped without reading its issue comments', async () => {
@@ -107,4 +107,28 @@ test('a colleague PR on the board is ignored', async () => {
   const { due, skipped } = await findDue(board, { store: memoryStore(), busyBranches: new Set(), latestIssueCommentAt: noComments })
   assert.deepEqual(due, [])
   assert.deepEqual(skipped, [])
+})
+
+test('times in different ISO formats compare as times, not text', async () => {
+  const store = memoryStore()
+  store.upsertReviewPr({ repo: REPO, prNumber: 8392, ticketKey: 'PY-10', issueKey: 'PY-10', branch: 'PY-10-fix', phase: 'waiting-review' })
+  store.updateReviewPr(REPO, 8392, { lastHandledAt: '2026-12-21T09:00:00.000Z' })
+  const board = { items: [item('PY-10', [pr(8392, 'PY-10-fix', { lastReviewAt: '2026-12-21T08:00:00.000Z' })])] }
+  const { due } = await findDue(board, { store, busyBranches: new Set(), latestIssueCommentAt: async () => '2026-12-21T09:00:00Z' })
+  assert.deepEqual(due, [])
+})
+
+test('seeding lists PRs with no row instead of making them due', async () => {
+  const store = memoryStore()
+  store.upsertReviewPr({ repo: REPO, prNumber: 8393, ticketKey: 'PY-11', issueKey: 'PY-11', branch: 'PY-11-fix', phase: 'waiting-review' })
+  const board = {
+    items: [
+      item('PY-10', [pr(8392, 'PY-10-fix', { lastReviewAt: '2026-12-21T09:00:00Z' })]),
+      item('PY-11', [pr(8393, 'PY-11-fix', { lastReviewAt: '2026-12-21T09:00:00Z' })]),
+      item('PY-12', [pr(8394, 'PY-12-new')]),
+    ],
+  }
+  const { due, seeded } = await findDue(board, { store, busyBranches: new Set(), latestIssueCommentAt: noComments, seed: true })
+  assert.deepEqual(due.map((entry) => entry.prNumber), [8393])
+  assert.deepEqual(seeded.map((entry) => [entry.prNumber, entry.activityAt]), [[8392, '2026-12-21T09:00:00.000Z'], [8394, null]])
 })

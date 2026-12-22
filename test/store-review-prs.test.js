@@ -64,3 +64,10 @@ test('reviewThread prefers the job 3 ticket thread, then a review row’s, else 
   store.updateTicket('PY-10', { slackChannel: 'D2', slackTs: '9.9' })
   assert.deepEqual(store.reviewThread('PY-10'), { channel: 'D2', ts: '9.9' })
 })
+
+test('hasReviewPrs is false until the first row exists', () => {
+  const store = memoryStore()
+  assert.equal(store.hasReviewPrs(), false)
+  store.upsertReviewPr(due)
+  assert.equal(store.hasReviewPrs(), true)
+})

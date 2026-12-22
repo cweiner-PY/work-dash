@@ -21,10 +21,23 @@ function recorder(outcome) {
 
 const job = { checkout: '/co', branch: 'PY-1-x', prompt: 'do it', resume: 'session-1' }
 
-test('runFix switches to the branch, resumes the session and returns the commit', async () => {
+test('runFix switches to the branch, brings it up to date, resumes the session and returns the commit', async () => {
   const { calls, io } = recorder({ result: { ok: true, commit: 'abc' } })
   assert.deepEqual(await runFix(job, io), { ok: true, commit: 'abc' })
-  assert.deepEqual(calls, [['git', '/co', ['switch', 'PY-1-x']], ['spawn', 'do it', { resume: 'session-1' }]])
+  assert.deepEqual(calls, [
+    ['git', '/co', ['fetch', 'origin', 'PY-1-x']],
+    ['git', '/co', ['switch', 'PY-1-x']],
+    ['git', '/co', ['merge', '--ff-only', 'origin/PY-1-x']],
+    ['spawn', 'do it', { resume: 'session-1' }],
+  ])
+})
+
+test('runFix stops before the fix when the branch cannot fast-forward', async () => {
+  const { calls, io } = recorder({ result: { ok: true, commit: 'abc' } })
+  const git = io.git
+  io.git = async (dir, args) => { if (args.includes('--ff-only')) throw new Error('git merge failed: Not possible to fast-forward'); return git(dir, args) }
+  assert.deepEqual(await runFix(job, io), { ok: false, error: 'git merge failed: Not possible to fast-forward' })
+  assert.ok(!calls.some(([kind]) => kind === 'spawn'))
 })
 
 test('runFix reports the reason a fix did not finish', async () => {
