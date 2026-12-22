@@ -19,7 +19,7 @@ test('migrations create every table', () => {
     .all()
     .map((row) => row.name)
   assert.deepEqual(names, [
-    'artifacts', 'build_steps', 'decisions', 'events', 'run_items', 'runs', 'schema_migrations', 'slack_messages', 'ticket_prs', 'tickets',
+    'artifacts', 'build_steps', 'decisions', 'events', 'review_prs', 'run_items', 'runs', 'schema_migrations', 'slack_messages', 'ticket_prs', 'tickets',
   ])
   store.close()
 })
@@ -31,7 +31,7 @@ test('reopening applies no migration twice', () => {
     openStore(path, { now: fixedNow }).close()
     const store = openStore(path, { now: fixedNow })
     const rows = store.db.prepare('SELECT version FROM schema_migrations').all()
-    assert.deepEqual(rows.map((row) => row.version), [1, 2, 3, 4, 5, 6])
+    assert.deepEqual(rows.map((row) => row.version), [1, 2, 3, 4, 5, 6, 7])
     store.close()
   } finally {
     rmSync(dir, { recursive: true, force: true })
