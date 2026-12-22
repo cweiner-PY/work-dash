@@ -12,7 +12,7 @@ export const REVIEW_SUBJECTS = ['review-comment', 'review-failed', 'review-repli
 const prKey = (repo, prNumber) => `${repo}#${prNumber}`
 const repoName = (repo) => repo.split('/').at(-1)
 
-export function createReviewActions({ config, store, notifier, resolver, replies }, io = {}) {
+export function createReviewActions({ config, store, notifier, resolver, replies, ready }, io = {}) {
   const { run = defaultRun, spawnSkill = defaultSpawnSkill, launch = launchScript, now } = io
   const timeoutMs = (config.automations?.review?.timeoutMinutes ?? 30) * 60_000
   const fixing = new Map()
@@ -126,6 +126,7 @@ export function createReviewActions({ config, store, notifier, resolver, replies
     if (option === 'post-replies') await replies.post(repo, prNumber)
     else if (option === 'post-again') await replies.post(repo, prNumber, { only: subject.only })
     else if (option === 'redraft') await replies.draft(repo, prNumber)
+    else if (option === 'ready-to-test') await ready.move(repo, prNumber)
     else if (option === 'rerequest') await replies.rerequest(repo, prNumber, { reviewers: subject.reviewers })
     else if (option === 'not-now') {
       if (decision.subject === 'review-rerequest') await replies.settle(repo, prNumber)

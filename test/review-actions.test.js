@@ -34,6 +34,7 @@ function setup({ fix = async () => ({ code: 0, result: { ok: true, commit: 'abc1
         post: async (message) => { posted.push(message); return { channel: 'D1', ts: `7.${posted.length}` } },
         update: async (message) => { updated.push(message); return { ok: true } },
       },
+      ready: { move: async (repo, prNumber) => { calls.push(['move', repo, prNumber]) } },
       resolver: { retry: (repo, prNumber) => { retried.push([repo, prNumber]); return true } },
       replies: {
         draft: async (repo, prNumber) => { drafted.push([repo, prNumber]) },
@@ -167,6 +168,12 @@ test('re-request sends the offered reviewers, and Not now settles the PR', async
 
 test('Not now on Ready to Test does nothing else', async () => {
   const { store, actions, calls } = setup()
-  assert.deepEqual(await actions.handle(click(prDecision(store, 'ready-to-test', ['move', 'not-now']), 'not-now')), {})
+  assert.deepEqual(await actions.handle(click(prDecision(store, 'ready-to-test', ['ready-to-test', 'not-now']), 'not-now')), {})
   assert.deepEqual(calls, [])
+})
+
+test('Move to Ready to Test moves the PR’s issue', async () => {
+  const { store, actions, calls } = setup()
+  await actions.handle(click(prDecision(store, 'ready-to-test', ['ready-to-test', 'not-now']), 'ready-to-test'))
+  assert.deepEqual(calls, [['move', REPO, 8392]])
 })
