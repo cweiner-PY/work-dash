@@ -345,6 +345,26 @@ To Do, every 15 minutes on weekdays (`./bin/work-dash run plan-watch` to check n
   out of the sprint, and removes the ticket's checkout when it's Done. A restart
   mid-plan or mid-build leaves Re-plan or Continue in the thread.
 
+**Code review** checks your open PRs every 15 minutes on weekdays
+(`./bin/work-dash run review-watch` to check now). A PR with a new review or comment from
+a teammate, approvals included, gets one round:
+
+- In the ticket's job checkout, `claude -p` runs `/resolve-code-review --unattended`,
+  which files the new comments in `code-review.md` with a proposal for each. Nothing
+  changes until you click.
+- Each comment comes to the ticket's thread (or a new message for a PR you opened
+  yourself) with **Fix** / **Skip** / **Open session**; questions get **Reply** instead
+  of Fix. Fix commits and pushes in the job checkout, so pull the branch before working
+  on it in your own.
+- Once every comment is decided, the replies are drafted into `code-review.md`. **Post
+  replies** posts them (edit the file first to change them), then **Re-request review**
+  asks the reviewers who asked for changes or commented.
+- An approved PR whose round is settled offers **Move to Ready to Test**. On the last
+  code subtask, the same click moves the parent too.
+- A branch with no ticket key, a Done ticket or a building branch is skipped. A restart
+  mid-round leaves **Retry** in the thread. Tune it under `automations.review`:
+  `maxRuns` (default 2) and `timeoutMinutes` (default 30).
+
 `GET /api/automations/state` lists tracked tickets and their phase (planned, building,
 code-review, testing, ready-to-merge…), and how long each build step usually takes
 (median and longest of the last 20). Use those to tune it under `automations.plan` in

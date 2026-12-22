@@ -104,7 +104,8 @@
   },
   "automations": {
     "dbPath": "~/.local/share/automations/automations.db",
-    "logsDir": "~/.local/share/automations/logs"
+    "logsDir": "~/.local/share/automations/logs",
+    "review": { "maxRuns": 2, "timeoutMinutes": 30 }
   },
   "team": {
     "name": "Street Sharks",

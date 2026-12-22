@@ -27,3 +27,13 @@ test('droppedFixes lists fixes clicked but never marked done', () => {
   store.markDecisionDone(done)
   assert.deepEqual(store.droppedFixes().map((row) => [row.id, row.ticket_key, row.answer]), [[dropped, 'PY-1', 'fix:2']])
 })
+
+test('droppedFixes can list review comment fixes', () => {
+  const store = openStore(':memory:')
+  const dropped = store.addDecision({ subject: 'review-comment', ticketKey: 'PY-1', question: '{}', status: 'pending', options: ['fix:4', 'skip:4'] })
+  store.answerDecision(dropped, { answer: 'fix:4', via: 'slack' })
+  const finding = store.addDecision({ subject: 'finding', ticketKey: 'PY-2', question: '{}', status: 'pending', options: ['fix:1'] })
+  store.answerDecision(finding, { answer: 'fix:1', via: 'slack' })
+  assert.deepEqual(store.droppedFixes('review-comment').map((row) => row.id), [dropped])
+  assert.deepEqual(store.droppedFixes().map((row) => row.id), [finding])
+})

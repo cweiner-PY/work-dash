@@ -15,6 +15,7 @@ import { openStore } from './store/db.js'
 import { createNotifier } from './notify/index.js'
 import { createJobGate, createJobs, SCHEDULES } from './jobs/index.js'
 import { recoverTickets, registerPlanButtons } from './jobs/plan/index.js'
+import { recoverReviews, registerReviewButtons } from './jobs/review/index.js'
 import { createActionRouter, startButtonListener } from './jobs/shared/listener.js'
 import { ticketPhases } from './jobs/plan/phase.js'
 import { BUILD_STEPS } from './jobs/plan/build.js'
@@ -124,12 +125,13 @@ async function startAutomations() {
     const store = openStore(config.automations.dbPath)
     automationStore = store
     const notifier = createNotifier(config)
-    const interrupted = await recoverInterrupted(store, { resetCheckouts, recoverTickets: () => recoverTickets({ store, notifier }) })
+    const interrupted = await recoverInterrupted(store, { resetCheckouts, recoverTickets: async () => (await recoverTickets({ store, notifier })) + (await recoverReviews({ store, notifier })) })
     if (interrupted) console.warn(`marked ${interrupted} interrupted run(s) or ticket(s) failed`)
     const jobs = createJobs({ config, store, notifier, getBoard: board, run, now: () => new Date(), dry })
     jobGate.open(jobs)
     const router = createActionRouter({ store })
     registerPlanButtons(router, { config, store, notifier, wakePlans: () => jobs.planQueue.wake(), builds: jobs.builds })
+    registerReviewButtons(router, { actions: jobs.review.actions })
     buttons = startButtonListener({ config, router, dry })
     jobs.planQueue.wake()
     createScheduler({

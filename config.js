@@ -187,6 +187,7 @@ export function loadConfig({ local, shared } = {}) {
       logsDir: expandHome(automations.logsDir),
       ticketsDir: expandHome(automations.ticketsDir),
       plan: { ...DEFAULTS.automations.plan, ...localCfg.automations?.plan },
+      review: { ...localCfg.automations?.review },
       checkouts: expandCheckouts(automations.checkouts),
     },
   }

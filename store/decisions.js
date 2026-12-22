@@ -49,9 +49,9 @@ export function decisionsArea({ db, insert, timestamp }) {
       db.prepare('UPDATE decisions SET done_at = ? WHERE id = ?').run(timestamp(), id)
     },
 
-    droppedFixes() {
-      return db.prepare("SELECT * FROM decisions WHERE subject = 'finding' AND status = 'answered' AND answer LIKE '\"fix:%' AND done_at IS NULL ORDER BY id")
-        .all().map((row) => ({ ...row, options: fromJson(row.options), answer: fromJson(row.answer) }))
+    droppedFixes(subject = 'finding') {
+      return db.prepare("SELECT * FROM decisions WHERE subject = ? AND status = 'answered' AND answer LIKE '\"fix:%' AND done_at IS NULL ORDER BY id")
+        .all(subject).map((row) => ({ ...row, options: fromJson(row.options), answer: fromJson(row.answer) }))
     },
 
     expireDecisions(ticketKey) {

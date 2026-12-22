@@ -82,7 +82,7 @@ export function parseBaseCompare(stdout) {
   return { behind: c.behindBy, ahead: c.aheadBy, status: c.status ?? null, known: true }
 }
 
-const HUMAN_ASSOCIATIONS = new Set(['MEMBER', 'OWNER', 'COLLABORATOR'])
+export const HUMAN_ASSOCIATIONS = new Set(['MEMBER', 'OWNER', 'COLLABORATOR'])
 
 // A PR has review comments worth acting on only when a HUMAN TEAMMATE left
 // feedback. Bots (aws-amplify-us-east-1, cursor, codex connectors) comment

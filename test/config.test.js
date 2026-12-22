@@ -151,3 +151,9 @@ test('plan automation settings can be overridden one at a time', () => {
   assert.equal(c.automations.plan.portWaitMinutes, 30)
   assert.equal(c.automations.ticketsDir, join(homedir(), 't'))
 })
+
+test('an automations.review block reaches the loaded config', () => {
+  const loaded = loadConfig({ local: { ...base, automations: { review: { maxRuns: 1, timeoutMinutes: 20 } } }, shared: { docsDir: '/d' } })
+  assert.deepEqual(loaded.automations.review, { maxRuns: 1, timeoutMinutes: 20 })
+  assert.deepEqual(loadConfig({ local: base, shared: { docsDir: '/d' } }).automations.review, {})
+})
