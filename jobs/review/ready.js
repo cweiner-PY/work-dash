@@ -8,6 +8,7 @@ export const LATER_STATUSES = ['ready to test', 'in testing', 'done']
 const TARGET = ['Ready To Test']
 const TICKET_KEY = /^[A-Z][A-Z0-9]*-\d+/
 const isLater = (status) => LATER_STATUSES.includes((status ?? '').toLowerCase())
+const escapeSlack = (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
 export async function readIssue(config, key, { fetch = globalThis.fetch } = {}) {
   const response = await fetch(`${config.jiraSite}/rest/api/3/issue/${key}?fields=status,parent,subtasks`, {
@@ -67,6 +68,20 @@ export function createReady({ config, store, notifier, prState = null, getBoard 
     }
   }
 
+  const jiraLink = (key) => (config.jiraSite ? `<${config.jiraSite}/browse/${key}|${key}>` : key)
+  const titled = (key, title) => (title ? `${jiraLink(key)} · ${escapeSlack(title)}` : jiraLink(key))
+
+  async function ticketLine(row) {
+    const board = getBoard ? await getBoard().catch(() => null) : null
+    const item = (board?.items ?? []).find((entry) => entry.key === row.ticket_key)
+    if (row.issue_key === row.ticket_key) {
+      return item?.title ? `*${jiraLink(row.issue_key)}* · ${escapeSlack(item.title)}` : `*${jiraLink(row.issue_key)}*`
+    }
+    const subtask = (item?.subtasks ?? []).find((entry) => entry.key === row.issue_key)
+    const own = subtask?.summary ? `*${jiraLink(row.issue_key)}* · ${escapeSlack(subtask.summary)}` : `*${jiraLink(row.issue_key)}*`
+    return `${own} (under ${titled(row.ticket_key, item?.title)})`
+  }
+
   async function offerIfReady(repo, prNumber, pr = null) {
     const row = store.reviewPr(repo, prNumber)
     if (!row || row.phase !== 'waiting-review') return
@@ -75,7 +90,8 @@ export function createReady({ config, store, notifier, prState = null, getBoard 
     if (state.lastReviewAt && !(Date.parse(state.lastReviewAt) <= Date.parse(row.last_handled_at ?? ''))) return
     if (row.ready_offered && row.ready_offered === state.headSha) return
     const text = await label(row)
-    await say(row, `#${prNumber} is approved with nothing open.`, {
+    const prLink = state.url ? `<${state.url}|#${prNumber}>` : `#${prNumber}`
+    await say(row, `${await ticketLine(row)}\n${prLink} is approved with nothing open.`, {
       question: JSON.stringify({ repo, prNumber }),
       buttons: [{ label: text, option: 'ready-to-test', primary: true }, { label: 'Not now', option: 'not-now' }],
     })

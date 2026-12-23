@@ -147,3 +147,25 @@ test('if the parent cannot be read after the subtask moved, the reply says the s
   assert.deepEqual(moved.map(([key]) => key), ['PY-12'])
   assert.equal(textOf(posted.at(-1)), "Moved PY-12 to Ready to Test. Couldn't check PY-10: Jira 500 reading PY-10")
 })
+
+const offerTextOf = (message) => message.blocks.find((block) => block.type === 'section').text.text
+
+test('the offer names the ticket with its title and links the ticket and the PR', async () => {
+  const board = { items: [{ key: 'PY-10', title: 'Export <beta> & more', repo: REPO, branches: [], subtasks: [] }] }
+  const { ready, posted } = setup({ issueKey: 'PY-10', branch: 'PY-10-export', board })
+  await ready.offerIfReady(REPO, 8392, { ...approved, url: 'https://github.com/pr/8392' })
+  assert.equal(offerTextOf(posted[0]), '*<https://j.test/browse/PY-10|PY-10>* · Export &lt;beta&gt; &amp; more\n<https://github.com/pr/8392|#8392> is approved with nothing open.')
+})
+
+test('a subtask offer names the subtask and its parent', async () => {
+  const board = { items: [{ key: 'PY-10', title: 'Export', repo: REPO, branches: [], subtasks: [{ key: 'PY-12', summary: 'Add the column' }] }] }
+  const { ready, posted } = setup({ board, subtasks: [{ key: 'PY-12', status: 'In Review' }, { key: 'PY-13', status: 'In Progress' }] })
+  await ready.offerIfReady(REPO, 8392, { ...approved, url: 'https://github.com/pr/8392' })
+  assert.equal(offerTextOf(posted[0]).split('\n')[0], '*<https://j.test/browse/PY-12|PY-12>* · Add the column (under <https://j.test/browse/PY-10|PY-10> · Export)')
+})
+
+test('without board details the offer still names the ticket', async () => {
+  const { ready, posted } = setup({ issueKey: 'PY-10', branch: 'PY-10-export' })
+  await ready.offerIfReady(REPO, 8392, approved)
+  assert.equal(offerTextOf(posted[0]), '*<https://j.test/browse/PY-10|PY-10>*\n#8392 is approved with nothing open.')
+})

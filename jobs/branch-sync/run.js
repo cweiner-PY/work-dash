@@ -6,6 +6,7 @@ import { formatSummary } from './report.js'
 import { resolveConflict as defaultResolveConflict } from './resolve.js'
 
 const PUSHED = new Set(['updated', 'conflict_resolved'])
+const UPDATE_TIMEOUT = 3 * 60_000
 
 const watchKey = (target) => `${target.repo}#${target.prNumber}`
 const headKey = (repo, head) => `${repo}\u0000${head}`
@@ -38,7 +39,7 @@ async function update(target, context) {
     store.addEvent(runId, itemId, 'would_run', { command: ['gh', ...args].join(' ') })
     return { outcome: 'updated', detail: { dry: true } }
   }
-  const result = await run('gh', args)
+  const result = await run('gh', args, { timeout: UPDATE_TIMEOUT })
   if (result.code !== 0 && /conflict/i.test(`${result.stderr}\n${result.stdout}`)) {
     store.addEvent(runId, itemId, 'update_conflicted')
     return resolve({ ...target, conflicting: true }, context)

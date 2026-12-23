@@ -26,7 +26,7 @@ function boardOf(entries) {
 function fakeRun(replies = {}) {
   const calls = []
   const run = async (cmd, args, options = {}) => {
-    calls.push({ cmd, args, cwd: options.cwd })
+    calls.push({ cmd, args, cwd: options.cwd, timeout: options.timeout })
     const line = [cmd, ...args].join(' ')
     for (const [pattern, reply] of Object.entries(replies)) {
       if (line.includes(pattern)) {
@@ -340,4 +340,10 @@ test('a PR whose branch a plan build is working on is excluded and untouched', a
   assert.deepEqual(outcome.items.map((item) => item.pr_number), [2])
   assert.ok(!outcome.fake.ran('pulls/1/update-branch'))
   assert.deepEqual(JSON.parse(outcome.events[0].payload).excluded, [{ ticketKey: 'PY-1', prNumber: 1, reason: 'build running' }])
+})
+
+test('the branch update gets three minutes before it counts as timed out', async () => {
+  const outcome = await sync([{ pr: pr(1) }])
+  const update = outcome.fake.calls.find((call) => call.args.join(' ').includes('pulls/1/update-branch'))
+  assert.equal(update.timeout, 3 * 60_000)
 })
