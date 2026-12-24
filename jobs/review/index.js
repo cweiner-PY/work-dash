@@ -42,7 +42,7 @@ export async function runReviewWatch({ config, store, getBoard, resolver, ready,
     if (!dry) {
       for (const entry of seeded) {
         store.upsertReviewPr({ ...entry, phase: 'waiting-review' })
-        store.updateReviewPr(entry.repo, entry.prNumber, { lastHandledAt: entry.activityAt, readyOffered: prOnBoard(board, entry.repo, entry.prNumber)?.headSha ?? null })
+        store.updateReviewPr(entry.repo, entry.prNumber, { lastHandledAt: entry.activityAt, readyOffered: prOnBoard(board, entry.repo, entry.prNumber)?.lastReviewAt ?? null })
       }
       for (const entry of due) {
         const title = titleOnBoard(board, entry.ticketKey)

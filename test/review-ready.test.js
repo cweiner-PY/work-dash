@@ -6,7 +6,7 @@ import { createReady, LATER_STATUSES } from '../jobs/review/ready.js'
 const REPO = 'PerformYard/PerformYard'
 const approved = { reviewDecision: 'APPROVED', openThreads: 0, headSha: 'sha1', lastReviewAt: '2026-12-21T09:00:00.000Z' }
 
-function setup({ issueKey = 'PY-12', branch = 'PY-12-export', statuses = {}, subtasks = [], transitions = {}, phase = 'waiting-review', board = { items: [] }, failRead = [] } = {}) {
+function setup({ issueKey = 'PY-12', branch = 'PY-12-export', statuses = {}, subtasks = [], transitions = {}, phase = 'waiting-review', board = { items: [] }, failRead = [], prState = null } = {}) {
   const store = openStore(':memory:', { now: () => new Date('2026-12-21T14:00:00Z') })
   store.upsertReviewPr({ repo: REPO, prNumber: 8392, ticketKey: 'PY-10', issueKey, branch, phase, activityAt: '2026-12-21T09:00:00Z' })
   store.updateReviewPr(REPO, 8392, { slackChannel: 'D1', slackTs: '5.5', lastHandledAt: '2026-12-21T09:00:00Z' })
@@ -35,6 +35,7 @@ function setup({ issueKey = 'PY-12', branch = 'PY-12-export', statuses = {}, sub
       store,
       notifier: { post: async (message) => { posted.push(message); return { channel: 'D1', ts: `7.${posted.length}` } } },
       getBoard: async () => board,
+      prState,
     },
     { fetch },
   )
@@ -90,14 +91,29 @@ test('the last code subtask also moves the parent, ignoring subtasks with no PR'
   assert.equal(textOf(posted.at(-1)), 'Moved PY-12 and PY-10 to Ready to Test.')
 })
 
-test('the same head commit is offered once, a new head commit is offered again', async () => {
+test('an approval is offered once: new commits do not bring it back, a new review does', async () => {
   const { store, ready, posted } = setup({ issueKey: 'PY-10', branch: 'PY-10-export' })
   await ready.offerIfReady(REPO, 8392, approved)
-  await ready.offerIfReady(REPO, 8392, approved)
+  await ready.offerIfReady(REPO, 8392, { ...approved, headSha: 'merged-master' })
   assert.equal(posted.length, 1)
-  assert.equal(store.reviewPr(REPO, 8392).ready_offered, 'sha1')
-  await ready.offerIfReady(REPO, 8392, { ...approved, headSha: 'sha2' })
+  assert.equal(store.reviewPr(REPO, 8392).ready_offered, approved.lastReviewAt)
+  store.updateReviewPr(REPO, 8392, { lastHandledAt: '2026-12-22T10:00:00Z' })
+  await ready.offerIfReady(REPO, 8392, { ...approved, lastReviewAt: '2026-12-22T10:00:00Z' })
   assert.equal(posted.length, 2)
+})
+
+test('a moved PR is marked ready-to-test and never offered again', async () => {
+  const { store, ready, posted } = setup({ issueKey: 'PY-10', branch: 'PY-10-export' })
+  await ready.move(REPO, 8392)
+  assert.equal(store.reviewPr(REPO, 8392).phase, 'ready-to-test')
+  await ready.offerIfReady(REPO, 8392, { ...approved, lastReviewAt: '2026-12-22T10:00:00Z' })
+  assert.equal(posted.length, 1)
+})
+
+test('a move Jira refuses keeps the PR waiting for review', async () => {
+  const { store, ready } = setup({ issueKey: 'PY-10', branch: 'PY-10-export', transitions: { 'PY-10': [{ id: '41', name: 'Done', to: { name: 'Done' } }] } })
+  await ready.move(REPO, 8392)
+  assert.equal(store.reviewPr(REPO, 8392).phase, 'waiting-review')
 })
 
 test('when the parent cannot move, the subtask still moves and the reply names what is available', async () => {
@@ -168,4 +184,32 @@ test('without board details the offer still names the ticket', async () => {
   const { ready, posted } = setup({ issueKey: 'PY-10', branch: 'PY-10-export' })
   await ready.offerIfReady(REPO, 8392, approved)
   assert.equal(offerTextOf(posted[0]), '*<https://j.test/browse/PY-10|PY-10>*\n#8392 is approved with nothing open.')
+})
+
+test('a Move clicked while the PR is still approved with nothing new moves the ticket', async () => {
+  const fresh = []
+  const prState = async (repo, prNumber, options) => { fresh.push(options?.fresh); return approved }
+  const { ready, moved } = setup({ issueKey: 'PY-10', branch: 'PY-10-export', prState })
+  await ready.offerIfReady(REPO, 8392, approved)
+  await ready.move(REPO, 8392)
+  assert.deepEqual(moved, [['PY-10', '31']])
+  assert.deepEqual(fresh, [true])
+})
+
+test('a Move clicked after a newer review moves nothing and says why', async () => {
+  let state = approved
+  const { store, ready, posted, moved } = setup({ issueKey: 'PY-10', branch: 'PY-10-export', prState: async () => state })
+  await ready.offerIfReady(REPO, 8392, approved)
+  state = { ...approved, reviewDecision: 'CHANGES_REQUESTED', lastReviewAt: '2026-12-22T10:00:00Z' }
+  await ready.move(REPO, 8392)
+  assert.deepEqual(moved, [])
+  assert.equal(textOf(posted.at(-1)), '#8392 has new review activity since this was posted, so PY-10 stays where it is.')
+  assert.equal(store.reviewPr(REPO, 8392).phase, 'waiting-review')
+})
+
+test('a Move whose PR cannot be read moves nothing', async () => {
+  const { ready, posted, moved } = setup({ issueKey: 'PY-10', branch: 'PY-10-export', prState: async () => { throw new Error('rate limited') } })
+  await ready.move(REPO, 8392)
+  assert.deepEqual(moved, [])
+  assert.equal(textOf(posted.at(-1)), "Couldn't check #8392 on GitHub, so PY-10 stays where it is.")
 })

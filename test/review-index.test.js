@@ -162,6 +162,6 @@ test('the first watch run seeds every PR as handled up to now and starts no roun
   const row = store.reviewPr(REPO, 8392)
   assert.equal(row.phase, 'waiting-review')
   assert.equal(row.last_handled_at, '2026-12-21T09:00:00.000Z')
-  assert.equal(row.ready_offered, 'sha1')
+  assert.equal(row.ready_offered, '2026-12-21T09:00:00Z')
   assert.equal(store.lastRun('review-watch').summary.seeded, 2)
 })

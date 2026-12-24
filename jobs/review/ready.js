@@ -88,26 +88,43 @@ export function createReady({ config, store, notifier, prState = null, getBoard 
     const state = pr ?? (await prState?.(repo, prNumber))
     if (!state || state.reviewDecision !== 'APPROVED' || (state.openThreads ?? 0) > 0) return
     if (state.lastReviewAt && !(Date.parse(state.lastReviewAt) <= Date.parse(row.last_handled_at ?? ''))) return
-    if (row.ready_offered && row.ready_offered === state.headSha) return
+    const reviewedAt = state.lastReviewAt ?? row.last_handled_at
+    if (row.ready_offered && !(Date.parse(reviewedAt ?? '') > Date.parse(row.ready_offered))) return
     const text = await label(row)
     const prLink = state.url ? `<${state.url}|#${prNumber}>` : `#${prNumber}`
     await say(row, `${await ticketLine(row)}\n${prLink} is approved with nothing open.`, {
       question: JSON.stringify({ repo, prNumber }),
       buttons: [{ label: text, option: 'ready-to-test', primary: true }, { label: 'Not now', option: 'not-now' }],
     })
-    store.updateReviewPr(repo, prNumber, { readyOffered: state.headSha ?? null })
+    store.updateReviewPr(repo, prNumber, { readyOffered: reviewedAt ?? null })
   }
 
   const unavailable = (key, outcome) => `${key} couldn't move: Ready To Test isn't available (available: ${(outcome.available ?? []).join(', ')})`
 
+  function stillReady(row, state) {
+    if (!state || state.reviewDecision !== 'APPROVED' || (state.openThreads ?? 0) > 0) return false
+    return !(Date.parse(state.lastReviewAt ?? '') > Date.parse(row.ready_offered ?? row.last_handled_at ?? ''))
+  }
+
   async function move(repo, prNumber) {
     const row = store.reviewPr(repo, prNumber)
+    if (prState) {
+      let state
+      try {
+        state = await prState(repo, prNumber, { fresh: true })
+      } catch {
+        return say(row, `Couldn't check #${prNumber} on GitHub, so ${row.issue_key} stays where it is.`)
+      }
+      if (!state) return say(row, `Couldn't check #${prNumber} on GitHub, so ${row.issue_key} stays where it is.`)
+      if (!stillReady(row, state)) return say(row, `#${prNumber} has new review activity since this was posted, so ${row.issue_key} stays where it is.`)
+    }
     const moved = []
     let note = ''
     try {
       const first = await transitionTo(config, row.issue_key, TARGET, { fetch })
       if (!first.ok) return say(row, unavailable(row.issue_key, first))
       moved.push(row.issue_key)
+      store.updateReviewPr(repo, prNumber, { phase: 'ready-to-test' })
       if (row.issue_key !== row.ticket_key && (await isLastCodeSubtask(row))) {
         const parent = await transitionTo(config, row.ticket_key, TARGET, { fetch })
         if (parent.ok) moved.push(row.ticket_key)

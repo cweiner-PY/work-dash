@@ -11,12 +11,13 @@ import ticketShipDone from './migrations/004-ticket-ship-done.js'
 import buildSteps from './migrations/005-build-steps.js'
 import decisionDone from './migrations/006-decision-done.js'
 import reviewPrs from './migrations/007-review-prs.js'
+import readyOnce from './migrations/008-ready-once.js'
 import { reviewPrsArea } from './review-prs.js'
 import { runsArea } from './runs.js'
 import { slackArea } from './slack.js'
 import { ticketsArea } from './tickets.js'
 
-const MIGRATIONS = [init, tickets, ticketBrief, ticketShipDone, buildSteps, decisionDone, reviewPrs]
+const MIGRATIONS = [init, tickets, ticketBrief, ticketShipDone, buildSteps, decisionDone, reviewPrs, readyOnce]
 
 function migrate(db, timestamp) {
   db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)')

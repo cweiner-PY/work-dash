@@ -21,7 +21,7 @@ export function createJobs({ config, store, notifier, getBoard, run, now, dry = 
   const onQueued = () => { planQueue.wake() }
   const builds = createBuilds({ config, store, notifier }, { run })
   const resolver = createResolver({ config, store, notifier }, { run })
-  const ready = createReady({ config, store, notifier, getBoard, prState: async (repo, prNumber) => prOnBoard(await getBoard(), repo, prNumber) })
+  const ready = createReady({ config, store, notifier, getBoard, prState: async (repo, prNumber, { fresh = false } = {}) => prOnBoard(await getBoard({ force: fresh }), repo, prNumber) })
   const replies = createReplies({ config, store, notifier, ready }, { run })
   const reviewActions = createReviewActions({ config, store, notifier, resolver, replies, ready }, { run, now })
   const locked = new Set()
