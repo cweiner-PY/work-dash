@@ -44,6 +44,13 @@ test('commentButtons gives Reply, Skip and Open session for a question', () => {
   assert.equal(buttons[0].primary, true)
 })
 
+test('a suggestion proposed with no code change gets Reply, not Fix', () => {
+  for (const recommend of ['answer', 'skip']) {
+    const { options } = commentButtons({ ...issue, n: 4, category: 'suggestion', recommend })
+    assert.deepEqual(options, ['reply:4', 'skip:4', 'open-session'])
+  }
+})
+
 test('commentCard stays under the limit even when the proposal and precedent are huge', () => {
   const text = commentCard({ ...issue, proposal: 'p'.repeat(4000), precedent: 'q'.repeat(2000) })
   assert.ok(text.length <= 2900)

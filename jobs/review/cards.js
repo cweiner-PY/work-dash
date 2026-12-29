@@ -46,7 +46,7 @@ export function commentCard(comment) {
 }
 
 export function commentButtons(comment) {
-  if (comment.category !== 'question') return findingButtons(comment.n)
+  if (comment.category !== 'question' && (comment.recommend ?? 'fix') === 'fix') return findingButtons(comment.n)
   return {
     options: [`reply:${comment.n}`, `skip:${comment.n}`, 'open-session'],
     buttons: [

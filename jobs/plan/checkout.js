@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { FETCH_TIMEOUT, jobCheckout } from '../checkout.js'
+import { FETCH_TIMEOUT, fetchOrigin, jobCheckout, withCheckoutLock } from '../checkout.js'
 
 const CREATE_TIMEOUT = 10 * 60_000
 const BASE_BRANCH = 'master'
@@ -27,8 +27,11 @@ export async function ensureTicketCheckout({ key, repo }, config, { run }) {
   const dir = ticketCheckoutDir(key, config)
   if (await exists(dir, run)) return dir
   const source = worktreeSource(repo, config)
-  await must(run, ['-C', source, 'fetch', 'origin', BASE_BRANCH], { timeout: FETCH_TIMEOUT })
-  await must(run, ['-C', source, 'worktree', 'add', '--detach', dir, `origin/${BASE_BRANCH}`], { timeout: CREATE_TIMEOUT })
+  await withCheckoutLock(`fetch:${source}`, async () => {
+    const fetched = await fetchOrigin(run, ['-C', source, 'fetch', 'origin', BASE_BRANCH], { timeout: FETCH_TIMEOUT })
+    if (fetched.code !== 0) throw new Error(`git fetch failed: ${(fetched.stderr || fetched.stdout || `exit ${fetched.code}`).trim()}`)
+    await must(run, ['-C', source, 'worktree', 'add', '--detach', dir, `origin/${BASE_BRANCH}`], { timeout: CREATE_TIMEOUT })
+  })
   return dir
 }
 

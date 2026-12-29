@@ -47,7 +47,7 @@ const optionsOf = (message) => message.blocks.filter((block) => block.type === '
 const labelOf = (message) => message.blocks.find((block) => block.type === 'actions').elements[0].text.text
 
 test('LATER_STATUSES are the statuses at or past Ready to Test', () => {
-  assert.deepEqual(LATER_STATUSES, ['ready to test', 'in testing', 'done'])
+  assert.deepEqual(LATER_STATUSES, ['ready to test', 'in testing', 'ready to merge', 'done'])
 })
 
 test('a PR that is not approved, has an open thread, or is mid-round is not offered', async () => {
@@ -212,4 +212,34 @@ test('a Move whose PR cannot be read moves nothing', async () => {
   await ready.move(REPO, 8392)
   assert.deepEqual(moved, [])
   assert.equal(textOf(posted.at(-1)), "Couldn't check #8392 on GitHub, so PY-10 stays where it is.")
+})
+
+test('a ticket already at Ready to Test or later is not offered, and is marked so', async () => {
+  for (const status of ['Ready To Test', 'In Testing', 'READY TO MERGE', 'Done']) {
+    const { store, ready, posted } = setup({ issueKey: 'PY-10', branch: 'PY-10-export', statuses: { 'PY-10': { status, subtasks: [] } } })
+    await ready.offerIfReady(REPO, 8392, approved)
+    assert.equal(posted.length, 0, status)
+    assert.equal(store.reviewPr(REPO, 8392).phase, 'ready-to-test', status)
+  }
+})
+
+test('a subtask already in testing is not offered', async () => {
+  const { ready, posted } = setup({ statuses: { 'PY-12': { status: 'In Testing', subtasks: [] } } })
+  await ready.offerIfReady(REPO, 8392, approved)
+  assert.equal(posted.length, 0)
+})
+
+test('when Jira cannot be read the offer waits for the next run', async () => {
+  const { store, ready, posted } = setup({ issueKey: 'PY-10', branch: 'PY-10-export', failRead: ['PY-10'] })
+  await ready.offerIfReady(REPO, 8392, approved)
+  assert.equal(posted.length, 0)
+  assert.equal(store.reviewPr(REPO, 8392).ready_offered, null)
+})
+
+test('a Move on a ticket that is already past Ready to Test leaves it where it is', async () => {
+  const { store, ready, posted, moved } = setup({ issueKey: 'PY-10', branch: 'PY-10-export', statuses: { 'PY-10': { status: 'In Testing', subtasks: [] } } })
+  await ready.move(REPO, 8392)
+  assert.deepEqual(moved, [])
+  assert.equal(textOf(posted.at(-1)), 'PY-10 is already In Testing, so it stays where it is.')
+  assert.equal(store.reviewPr(REPO, 8392).phase, 'ready-to-test')
 })

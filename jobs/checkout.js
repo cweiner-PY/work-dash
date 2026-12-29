@@ -15,6 +15,13 @@ async function must(run, cmd, args, options) {
 }
 
 const held = new Map()
+const REF_LOCKED = /cannot lock ref|unable to update local ref/i
+
+export async function fetchOrigin(run, args, options) {
+  const first = await run('git', args, options)
+  if (first.code === 0 || !REF_LOCKED.test(`${first.stderr}\n${first.stdout}`)) return first
+  return run('git', args, options)
+}
 
 export async function withCheckoutLock(dir, work) {
   const previous = held.get(dir) ?? Promise.resolve()

@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { run as defaultRun } from '../../util/run.js'
 import { BUILD_ALLOWED_TOOLS, spawnSkill as defaultSpawnSkill } from '../claude.js'
-import { FETCH_TIMEOUT, withCheckoutLock } from '../checkout.js'
+import { FETCH_TIMEOUT, fetchOrigin, withCheckoutLock } from '../checkout.js'
 import { ensureTicketCheckout } from '../plan/checkout.js'
 import { threadReply } from '../shared/thread.js'
 import { commentButtons, commentCard, roundHeader } from './cards.js'
@@ -57,7 +57,8 @@ export function createResolver({ config, store, notifier }, io = {}) {
       const outcome = await withCheckoutLock(checkout, async () => {
         const status = await git(checkout, ['status', '--porcelain'])
         if (status.stdout.trim()) throw new Error(`${checkout} has uncommitted changes, so it wasn't switched to ${branch}`)
-        await git(checkout, ['fetch', 'origin', branch], { timeout: FETCH_TIMEOUT })
+        const fetched = await fetchOrigin(run, ['-C', checkout, 'fetch', 'origin', branch], { timeout: FETCH_TIMEOUT })
+        if (fetched.code !== 0) throw new Error(`git fetch failed: ${(fetched.stderr || fetched.stdout || `exit ${fetched.code}`).trim()}`)
         await git(checkout, ['switch', branch])
         await git(checkout, ['merge', '--ff-only', `origin/${branch}`])
         return spawnSkill({

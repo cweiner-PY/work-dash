@@ -3,7 +3,7 @@ import { authHeader } from '../../collect/jira.js'
 import { transitionTo } from '../plan/jira-write.js'
 import { threadReply } from '../shared/thread.js'
 
-export const LATER_STATUSES = ['ready to test', 'in testing', 'done']
+export const LATER_STATUSES = ['ready to test', 'in testing', 'ready to merge', 'done']
 
 const TARGET = ['Ready To Test']
 const TICKET_KEY = /^[A-Z][A-Z0-9]*-\d+/
@@ -90,6 +90,17 @@ export function createReady({ config, store, notifier, prState = null, getBoard 
     if (state.lastReviewAt && !(Date.parse(state.lastReviewAt) <= Date.parse(row.last_handled_at ?? ''))) return
     const reviewedAt = state.lastReviewAt ?? row.last_handled_at
     if (row.ready_offered && !(Date.parse(reviewedAt ?? '') > Date.parse(row.ready_offered))) return
+    let issue
+    try {
+      issue = await readIssue(config, row.issue_key, { fetch })
+    } catch (error) {
+      console.warn(`ready ${repo}#${prNumber}: ${error.message}`)
+      return
+    }
+    if (isLater(issue.status)) {
+      store.updateReviewPr(repo, prNumber, { phase: 'ready-to-test' })
+      return
+    }
     const text = await label(row)
     const prLink = state.url ? `<${state.url}|#${prNumber}>` : `#${prNumber}`
     await say(row, `${await ticketLine(row)}\n${prLink} is approved with nothing open.`, {
@@ -117,6 +128,16 @@ export function createReady({ config, store, notifier, prState = null, getBoard 
       }
       if (!state) return say(row, `Couldn't check #${prNumber} on GitHub, so ${row.issue_key} stays where it is.`)
       if (!stillReady(row, state)) return say(row, `#${prNumber} has new review activity since this was posted, so ${row.issue_key} stays where it is.`)
+    }
+    let current
+    try {
+      current = await readIssue(config, row.issue_key, { fetch })
+    } catch (error) {
+      return say(row, `Couldn't move ${row.issue_key}: ${error.message}`)
+    }
+    if (isLater(current.status)) {
+      store.updateReviewPr(repo, prNumber, { phase: 'ready-to-test' })
+      return say(row, `${row.issue_key} is already ${current.status}, so it stays where it is.`)
     }
     const moved = []
     let note = ''
